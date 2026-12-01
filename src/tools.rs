@@ -3,6 +3,8 @@ mod daily;
 mod nutrition;
 mod paging;
 mod reference;
+mod strength;
+pub use strength::FitLimits;
 mod trends;
 mod wellness;
 
@@ -21,6 +23,7 @@ pub struct Tools {
     pub garmin: Garmin,
     timezone: Tz,
     cursor_key: hmac::Key,
+    strength_reader: strength::StrengthReader,
 }
 
 struct Definition {
@@ -30,6 +33,12 @@ struct Definition {
 
 static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     vec![
+        definition(
+            "garmin_strength_sets",
+            "Read the work and rest sets recorded by the watch, with heart rate per set when available.",
+            fields(&[id_fields(), paging_fields(10, 50)]),
+            &["activityId"],
+        ),
         definition(
             "garmin_nutrition",
             "Compare logged intake with Garmin goals or inspect meals and food entries. Per-serving nutrients use Garmin's documented units.",
@@ -127,11 +136,12 @@ static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
 });
 
 impl Tools {
-    pub fn new(garmin: Garmin, timezone: Tz, key: &[u8]) -> Self {
+    pub fn new(garmin: Garmin, timezone: Tz, key: &[u8], fit_limits: FitLimits) -> Self {
         Self {
             garmin,
             timezone,
             cursor_key: hmac::Key::new(hmac::HMAC_SHA256, key),
+            strength_reader: strength::StrengthReader::new(fit_limits),
         }
     }
 
@@ -170,6 +180,7 @@ impl Tools {
             );
         let request = Request::new(self, name, arguments, samples)?;
         match name {
+            "garmin_strength_sets" => self.strength(&request).await,
             "garmin_reference" => self.reference(&request).await,
             "garmin_nutrition" => self.nutrition(&request).await,
             "garmin_wellness_detail" => self.wellness(&request).await,

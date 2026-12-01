@@ -11,6 +11,9 @@ import tempfile
 import time
 import unittest
 from urllib.parse import urlsplit, parse_qs
+from datetime import datetime, timezone
+
+from synthetic_fit import START, EPOCH, archive, strength_activity
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = os.environ.get("GARMIN_TEST_BINARY", ROOT / "target/debug/garmin-mcp")
@@ -93,6 +96,60 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_strength_uses_fit_precision_half_open_hr_intervals_and_shared_cache(self):
+        id = "9007199254740993"
+        endpoint = f"/download-service/files/activity/{id}"
+        fit = strength_activity()
+        with tempfile.TemporaryDirectory() as scoped:
+            cache = {"GARMIN_CACHE_DIR":scoped}
+            with mock(responses={endpoint:(200,archive(fit))}) as (url, requests):
+                with stdio(url,**cache) as rpc:
+                    args = {"activityId":id,"pageSize":1}
+                    first = call(rpc,"garmin_strength_sets",**args)
+                    self.assertEqual(first["data"]["totals"],{"workSets":2,"restSets":1,"reps":13,
+                                     "maxWeightKg":60.0625,"volumeKg":480.5})
+                    work = first["data"]["sets"][0]
+                    self.assertEqual(work,{"index":1,"type":"work",
+                        "start":datetime.fromtimestamp(START+EPOCH,timezone.utc).isoformat().replace("+00:00","Z"),
+                        "durationSec":3,"category":"squat","exercise":"barbell_back_squat","reps":8,
+                        "weightKg":60.0625,"avgHrBpm":101,"maxHrBpm":102})
+                    second = call(rpc,"garmin_strength_sets",cursor=first["nextCursor"],**args)
+                    rest = second["data"]["sets"][0]
+                    self.assertEqual(rest["avgHrBpm"],126.67)
+                    self.assertEqual(rest["maxHrBpm"],150)
+                    self.assertNotIn("category",rest)
+                    self.assertNotIn("totals",second["data"])
+                    third = call(rpc,"garmin_strength_sets",cursor=second["nextCursor"],**args)
+                    work = third["data"]["sets"][0]
+                    self.assertEqual(work["category"],"deadlift")
+                    self.assertEqual(work["weightKg"],0)
+                    self.assertNotIn("exercise",work)
+                    self.assertNotIn("avgHrBpm",work)
+                    self.assertNotIn("nextCursor",third)
+                with stdio(url,**cache) as rpc:
+                    self.assertEqual(call(rpc,"garmin_strength_sets",activityId=id)["status"],"ok")
+                self.assertEqual(requests[endpoint],1)
+                [entry] = list(Path(scoped).glob("*.fit"))
+                self.assertEqual(entry.read_bytes()[-len(fit):],fit)
+                self.assertFalse(list(Path(scoped).glob("*.zip")))
+
+    def test_strength_limits_zip_and_fit_and_keeps_corrupt_fit_out_of_cache(self):
+        id = "42"
+        endpoint = f"/download-service/files/activity/{id}"
+        fit = strength_activity()
+        with tempfile.TemporaryDirectory() as scoped:
+            for body, settings, code in [
+                (archive(fit), {"GARMIN_FIT_ZIP_MAX_BYTES":"64"}, "fit_too_large"),
+                (archive(fit), {"GARMIN_FIT_MAX_BYTES":"64"}, "fit_too_large"),
+                (archive(fit[:-1]+bytes([fit[-1]^255])), {}, "fit_unreadable"),
+            ]:
+                with mock(responses={endpoint:(200,body)}) as (url,requests):
+                    with stdio(url,GARMIN_CACHE_DIR=scoped,**settings) as rpc:
+                        self.assertEqual(call(rpc,"garmin_strength_sets",activityId=id)["code"],code)
+                        self.assertEqual(call(rpc,"garmin_strength_sets",activityId=id)["code"],code)
+                    self.assertEqual(requests[endpoint],2)
+                    self.assertFalse(list(Path(scoped).glob("*.fit")))
+
     def test_reference_fetches_cycle_only_when_selected_and_omits_baby_movement_by_default(self):
         day = "2026-11-30"
         dayview = f"/periodichealth-service/menstrualcycle/dayview/{day}"

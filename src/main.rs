@@ -96,8 +96,19 @@ async fn run() -> std::result::Result<(), String> {
         cache,
     )
     .map_err(|error| error.message)?;
+    let fit_limit = |name, ceiling: usize| {
+        let value = bytes(name, ceiling as u64)?;
+        if value == 0 || value > ceiling as u64 {
+            return Err(format!("{name} must be between 1 and {ceiling} bytes"));
+        }
+        Ok(value as usize)
+    };
+    let fit = tools::FitLimits {
+        zip: fit_limit("GARMIN_FIT_ZIP_MAX_BYTES", tools::FitLimits::ZIP_CEILING)?,
+        extracted: fit_limit("GARMIN_FIT_MAX_BYTES", tools::FitLimits::EXTRACTED_CEILING)?,
+    };
     let server = Arc::new(mcp::Server {
-        tools: tools::Tools::new(garmin, timezone, cursor_key.as_ref()),
+        tools: tools::Tools::new(garmin, timezone, cursor_key.as_ref(), fit),
         allowed_hosts,
         requests: tokio::sync::Semaphore::new(4),
     });

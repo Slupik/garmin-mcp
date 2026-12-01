@@ -160,7 +160,7 @@ impl Garmin {
         Ok(response)
     }
 
-    fn cache_key(&self, path: &str, query: &[(&str, String)], extension: &str) -> String {
+    pub fn cache_key(&self, path: &str, query: &[(&str, String)], extension: &str) -> String {
         let url = self.url(path, query);
         let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, self.key.as_bytes());
         let hash = ring::hmac::sign(&key, url.as_str().as_bytes());
