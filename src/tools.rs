@@ -1,4 +1,5 @@
 mod activity;
+mod daily;
 mod paging;
 
 use self::paging::Request;
@@ -25,6 +26,18 @@ struct Definition {
 
 static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     vec![
+        definition(
+            "garmin_day",
+            "Get a quick picture of one day or check progress toward daily movement goals.",
+            json!({"date":date_schema()}),
+            &[],
+        ),
+        definition(
+            "garmin_recovery",
+            "Review last night's sleep and the Garmin measurements that give it context. Use garmin_wellness_detail for readings.",
+            fields(&[json!({"date":date_schema()}), detail_field()]),
+            &[],
+        ),
         definition(
             "garmin_reference",
             "Look up account settings.",
@@ -105,6 +118,8 @@ impl Tools {
                         .map(|profile| json!({"section":"profile","profile":normalize(profile)})),
                 )
             }
+            "garmin_day" => self.day(&request).await,
+            "garmin_recovery" => self.recovery(&request).await,
             "garmin_activities" => self.activities(&request).await,
             "garmin_activity" => self.activity(&request).await,
             _ => unreachable!("catalog and dispatch match"),

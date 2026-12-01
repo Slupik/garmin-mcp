@@ -93,6 +93,41 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_day_keeps_zero_metrics_and_counts_both_activity_sources(self):
+        day = "2026-11-30"
+        def daily(query):
+            self.assertEqual(query["calendarDate"], [day])
+            return 200, {"totalSteps":0,"dailyStepGoal":9000,"totalKilocalories":2200,
+                         "bodyBatteryMostRecentValue":35,"moderateIntensityMinutes":10,"vigorousIntensityMinutes":12}
+        hydration = {"calendarDate":day,"valueInML":0,"goalInML":2000}
+        paths = {"/usersummary-service/usersummary/daily":daily,
+                 f"/usersummary-service/stats/hydration/daily/{day}/{day}":(200,[hydration]),
+                 f"/wellnessactivity-service/activity/summary/range/{day}/{day}":(200,[{"activityName":"Meditation"}]),
+                 "/activitylist-service/activities/search/activities":(200,[{"activityId":4}])}
+        with mock(responses=paths) as (url, _):
+            with stdio(url) as rpc:
+                self.assertEqual(call(rpc, "garmin_day", date=day)["data"], {
+                    "date":day,"steps":0,"stepsGoal":9000,"caloriesBurnedKcal":2200,
+                    "bodyBatteryEnd":35,"intensityMinutes":34,"recordedActivityCount":1,
+                    "wellnessActivityCount":1,"hydrationMl":0,"hydrationGoalMl":2000})
+
+    def test_recovery_returns_sleep_with_explicit_missing_hrv(self):
+        day = "2026-11-30"
+        sleep = {"calendarDate":day,"sleepTimeSeconds":26520,"deepSleepSeconds":4800,
+                 "sleepScores":{"overall":{"value":84}},"averageSpO2Value":96,
+                 "sleepStartTimestampGMT":"2026-11-29 22:30:00","dailyNapDTOS":[{"napTimeSeconds":1200}]}
+        with mock(responses={"/sleep-service/sleep/dailySleep":(200,sleep),
+                             f"/hrv-service/hrv/{day}":(204,None),
+                             "/usersummary-service/usersummary/daily":(200,{"restingHeartRate":52})}) as (url,_):
+            with stdio(url) as rpc:
+                result = call(rpc,"garmin_recovery",date=day,detail="full")
+                self.assertEqual(result["status"],"partial")
+                self.assertEqual(result["missing"],[{"component":"hrv","reason":"upstream_204"}])
+                self.assertEqual(result["data"]["sleep"]["score"],84)
+                self.assertEqual(result["data"]["sleep"]["start"],"2026-11-29T22:30:00Z")
+                self.assertEqual(result["data"]["restingHrBpm"],52)
+                self.assertEqual(result["data"]["overnightSpO2Pct"],96)
+
     def test_activity_search_pages_with_exact_ids_and_repeated_filters(self):
         path = "/activitylist-service/activities/search/activities"
         def search(query):
