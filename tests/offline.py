@@ -433,6 +433,29 @@ class GarminOffline(unittest.TestCase):
                 self.assertNotIn("stats",second["data"])
                 self.assertEqual(second["data"]["series"][0]["metric"],"resting_hr")
 
+    def test_activity_and_trend_output_rounds_after_aggregation(self):
+        start, end = "2026-11-23", "2026-11-29"
+        duration = 8113.113037109375
+        activities = [{"activityId":i,"duration":value,"startTimeLocal":start+"T17:10:00"}
+                      for i,value in enumerate([duration, 0.0004, 0.0004],1)]
+        steps = [{"calendarDate":f"2026-11-{n}","totalSteps":700 if n < 29 else 730}
+                 for n in range(23,30)]
+        paths = {"/activitylist-service/activities/search/activities":(200,activities),
+                 f"/usersummary-service/stats/steps/daily/{start}/{end}":(200,steps)}
+        with mock(responses=paths) as (url,_):
+            with stdio(url) as rpc:
+                first = call(rpc,"garmin_activities",detail="full")["data"]["activities"][0]
+                self.assertEqual(first["durationSec"],8113.113)
+                self.assertEqual(first["details"]["duration"],duration)
+                result = rpc("tools/call",{"name":"garmin_trends","arguments":{
+                    "startDate":start,"endDate":end,"metrics":["steps","activity_duration"],"detail":"full"}})
+                data = result["structuredContent"]["data"]
+                self.assertEqual(data["stats"]["steps"]["avgPerDay"],704.286)
+                self.assertEqual(data["stats"]["activity_duration"]["total"],8113.114)
+                self.assertEqual(data["series"][0]["value"],8113.114)
+                self.assertIn('"total":4930}',result["content"][0]["text"])
+                self.assertEqual(json.loads(result["content"][0]["text"]),result["structuredContent"])
+
     def test_activity_trends_distinguish_zeros_missing_values_children_and_failed_pages(self):
         start, end = "2026-11-28", "2026-11-30"
         def search(query):

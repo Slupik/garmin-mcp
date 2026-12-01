@@ -1,5 +1,5 @@
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Number, Value, json};
 
 pub type Result<T> = std::result::Result<T, Failure>;
 
@@ -98,6 +98,26 @@ pub fn finish(
 pub fn normalize(mut value: Value) -> Value {
     normalize_fields(&mut value);
     value
+}
+
+pub fn compact_numbers(value: &mut Value) {
+    const SCALE: f64 = 1000.0;
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(compact_numbers),
+        Value::Object(fields) => fields.values_mut().for_each(compact_numbers),
+        Value::Number(number) if number.is_f64() => {
+            let value = number.as_f64().unwrap();
+            if value.abs() < (1u64 << 53) as f64 / SCALE {
+                let rounded = (value * SCALE).round() / SCALE;
+                *number = if rounded.fract() == 0.0 {
+                    Number::from(rounded as i64)
+                } else {
+                    Number::from_f64(rounded).unwrap()
+                };
+            }
+        }
+        _ => {}
+    }
 }
 
 fn normalize_fields(value: &mut Value) {

@@ -5,7 +5,7 @@ use super::{
     paging::{Dates, parse_date},
     rows,
 };
-use crate::result::{Component, Failure, Missing, Result, finish};
+use crate::result::{Component, Failure, Missing, Result, compact_numbers, finish};
 use chrono::{Datelike, Days, NaiveDate, Weekday};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -164,6 +164,7 @@ impl Tools {
         }
         if request.offset == 0 {
             data["stats"] = Value::Object(stats);
+            compact_numbers(&mut data["stats"]);
         }
         if !request.full {
             return finish(Some(data), missing, None);
@@ -180,6 +181,7 @@ impl Tools {
                     b["category"].as_str(),
                 ))
         });
+        full_series.iter_mut().for_each(compact_numbers);
         request.list(data, "series", full_series, missing)
     }
 

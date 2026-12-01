@@ -1,6 +1,6 @@
 use super::{Request, Tools, empty_rows, paging::Dates, single, take_fields};
 use crate::result::{
-    Component, Failure, Missing, Result, finish, normalize, present, utc_timestamp,
+    Component, Failure, Missing, Result, compact_numbers, finish, normalize, present, utc_timestamp,
 };
 use serde_json::{Map, Value, json};
 
@@ -314,6 +314,7 @@ fn overview(row: Value, full: bool) -> Value {
     if let Some(value) = summary["startTimeGMT"].as_str().and_then(utc_timestamp) {
         output["start"] = json!(value);
     }
+    compact_numbers(&mut output);
     if full && present(&row) {
         output["details"] = row;
     }
@@ -338,6 +339,7 @@ fn workout_step(step: &Value, full: bool) -> Value {
     {
         output["durationSec"] = step["durationValue"].clone();
     }
+    compact_numbers(&mut output);
     if full {
         output["details"] = step.clone();
     }
