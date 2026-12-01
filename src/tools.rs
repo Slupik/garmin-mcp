@@ -1,6 +1,7 @@
 mod activity;
 mod daily;
 mod paging;
+mod trends;
 
 use self::paging::Request;
 use crate::{
@@ -26,6 +27,21 @@ struct Definition {
 
 static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     vec![
+        definition(
+            "garmin_trends",
+            "Compare selected measurements over a week, month, or custom period.",
+            fields(&[
+                range_fields(),
+                list_fields(),
+                json!({
+                  "metrics":{"type":"array","minItems":1,"maxItems":6,"uniqueItems":true,"items":{"enum":trends::METRICS}},
+                  "sports":{"type":"array","minItems":1,"maxItems":30,"uniqueItems":true,"items":{"type":"string","pattern":"^[A-Za-z0-9_]{1,60}$"},"description":"Garmin FIT sport keys for VO₂ max only."},
+                  "activityType":{"type":"string","minLength":1,"maxLength":100},
+                  "activitySubType":{"type":"string","minLength":1,"maxLength":100}
+                }),
+            ]),
+            &["metrics"],
+        ),
         definition(
             "garmin_day",
             "Get a quick picture of one day or check progress toward daily movement goals.",
@@ -118,6 +134,7 @@ impl Tools {
                         .map(|profile| json!({"section":"profile","profile":normalize(profile)})),
                 )
             }
+            "garmin_trends" => self.trends(&request).await,
             "garmin_day" => self.day(&request).await,
             "garmin_recovery" => self.recovery(&request).await,
             "garmin_activities" => self.activities(&request).await,

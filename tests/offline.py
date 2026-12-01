@@ -93,6 +93,66 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_trends_use_observed_days_goals_ties_categories_and_full_page_scope(self):
+        start, end = "2026-11-23", "2026-11-29"
+        days = [f"2026-11-{n}" for n in range(23, 30)]
+        summary = [{"calendarDate":day,"intensityMinutes":{"moderate":10,"vigorous":5,"goal":140},
+                    "stress":{"avgLevel":30},"heartRate":{"restingValue":50+i}}
+                   for i,day in enumerate(days)]
+        paths = {"/usersummary-service/v2/dailysummaries":(200,{"data":summary}),
+                 f"/usersummary-service/stats/steps/daily/{start}/{end}":(200,[
+                     {"calendarDate":start,"totalSteps":0,"stepGoal":8000},
+                     {"calendarDate":end,"totalSteps":8000,"stepGoal":8000}]),
+                 f"/metrics-service/metrics/maxmet/daily/{start}/{end}":(200,[
+                     {"generic":{"calendarDate":start,"vo2MaxPreciseValue":47.5}},
+                     {"generic":{"calendarDate":end,"vo2MaxValue":49},
+                      "cycling":{"calendarDate":end,"vo2MaxValue":50}}]),
+                 f"/hrv-service/hrv/daily/{start}/{end}":(204,None)}
+        with mock(responses=paths) as (url,_):
+            args = {"startDate":start,"endDate":end,"detail":"full","pageSize":1,
+                    "metrics":["steps","intensity_minutes","vo2max","stress","resting_hr","overnight_hrv"]}
+            with stdio(url) as rpc:
+                first = call(rpc,"garmin_trends",**args)
+                self.assertEqual(first["missing"],[{"component":"overnight_hrv","reason":"upstream_204"}])
+                stats = first["data"]["stats"]
+                self.assertEqual(stats["steps"],{"coverageDays":2,"total":8000,"avgPerDay":4000,"goalDays":{"met":1,"compared":2}})
+                self.assertEqual(stats["intensity_minutes"],{"coverageDays":7,"total":140,
+                                 "moderateTotal":70,"vigorousTotal":35,"goalWeeks":{"met":1,"compared":1}})
+                self.assertEqual(stats["stress"]["highestDay"],{"date":end,"value":30})
+                self.assertEqual(stats["resting_hr"]["median"],53)
+                self.assertEqual(stats["vo2max"]["generic"]["change"],1.5)
+                self.assertEqual(stats["vo2max"]["cycling"],{"coverageDays":1,"latest":{"date":end,"value":50}})
+                self.assertEqual(first["data"]["series"],[{"metric":"intensity_minutes","date":start,"value":20}])
+                second = call(rpc,"garmin_trends",cursor=first["nextCursor"],**args)
+                self.assertNotIn("stats",second["data"])
+                self.assertEqual(second["data"]["series"][0]["metric"],"resting_hr")
+
+    def test_activity_trends_distinguish_zeros_missing_values_children_and_failed_pages(self):
+        start, end = "2026-11-28", "2026-11-30"
+        def search(query):
+            self.assertEqual(query["activityType"], ["running"])
+            self.assertEqual(query["excludeChildren"], ["true"])
+            offset = int(query["start"][0])
+            self.assertEqual(int(query["limit"][0]),99)
+            if offset == 0:
+                return 200, [{"activityId":i,"startTimeLocal":start+"T08:00:00","duration":10,"distance":1}
+                             for i in range(1,99)] + [{"activityId":999,"parentId":98,"startTimeLocal":start+"T08:00:00",
+                                                       "duration":300,"distance":500}]
+            return 200, [{"activityId":1000,"startTimeLocal":end+"T08:00:00","duration":0}]
+        activity_path = "/activitylist-service/activities/search/activities"
+        args = {"startDate":start,"endDate":end,"activityType":"running",
+                "metrics":["activity_count","activity_duration","activity_distance"]}
+        with mock(responses={activity_path:search}) as (url,_):
+            with stdio(url) as rpc:
+                stats = call(rpc,"garmin_trends",**args)["data"]["stats"]
+                self.assertEqual(stats["activity_count"],{"coverageDays":3,"total":99,"activeDays":2})
+                self.assertEqual(stats["activity_duration"],{"coverageDays":3,"total":980,"activitiesWithValue":99,"matchedActivities":99})
+                self.assertEqual(stats["activity_distance"],{"coverageDays":2,"total":98,"activitiesWithValue":98,"matchedActivities":99})
+        with mock(responses={activity_path:lambda query: search(query) if query["start"]==["0"] else (429,None,{"Retry-After":"9"})}) as (url,_):
+            with stdio(url) as rpc:
+                self.assertEqual(call(rpc,"garmin_trends",**args),
+                                 {"code":"rate_limited","message":"Garmin rate limited this request. Wait and retry.","retryAfterSeconds":9})
+
     def test_day_keeps_zero_metrics_and_counts_both_activity_sources(self):
         day = "2026-11-30"
         def daily(query):
