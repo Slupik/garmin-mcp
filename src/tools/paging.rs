@@ -120,10 +120,10 @@ impl<'a> Request<'a> {
         URL_SAFE_NO_PAD.encode(bytes)
     }
 
-    pub fn page<'m>(
+    pub fn page(
         &self,
         count: usize,
-        missing: Vec<(&'m str, Missing)>,
+        missing: Vec<(&str, Missing)>,
         render: impl Fn(&std::ops::Range<usize>) -> Value,
     ) -> Result<Value> {
         let start = self.offset.min(count);
@@ -132,12 +132,12 @@ impl<'a> Request<'a> {
         })
     }
 
-    pub fn list<'m>(
+    pub fn list(
         &self,
         base: Value,
         field: &str,
         rows: Vec<Value>,
-        missing: Vec<(&'m str, Missing)>,
+        missing: Vec<(&str, Missing)>,
     ) -> Result<Value> {
         self.page(rows.len(), missing, |range| {
             let mut payload = base.clone();
@@ -146,12 +146,12 @@ impl<'a> Request<'a> {
         })
     }
 
-    pub fn chunk<'m>(
+    pub fn chunk(
         &self,
         offset: usize,
         count: usize,
         more: bool,
-        missing: Vec<(&'m str, Missing)>,
+        missing: Vec<(&str, Missing)>,
         render: impl Fn(&std::ops::Range<usize>) -> Value,
     ) -> Result<Value> {
         let mut end = count.min(self.size);

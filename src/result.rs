@@ -50,13 +50,12 @@ pub fn finish(
     missing: Vec<(&str, Missing)>,
     next: Option<String>,
 ) -> Result<Value> {
-    if data.is_none() {
-        if let Some((_, Missing::Error(error))) = missing
+    if data.is_none()
+        && let Some((_, Missing::Error(error))) = missing
             .iter()
             .find(|(_, value)| matches!(value, Missing::Error(_)))
-        {
-            return Err(error.clone());
-        }
+    {
+        return Err(error.clone());
     }
     let status = match (&data, missing.is_empty()) {
         (None, _) => "no_data",

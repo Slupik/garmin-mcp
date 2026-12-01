@@ -54,13 +54,20 @@ impl Tools {
             {
                 Ok(records) => {
                     for mut record in records {
-                        if dataset == "heart_rate" && request.full {
-                            if let Some(raw) = record
-                                .as_object_mut()
-                                .and_then(|object| object.remove("heartRateValues"))
-                                && let Value::Array(samples) = raw
+                        if dataset == "heart_rate"
+                            && request.full
+                            && let Some(fields) = record.as_object_mut()
+                        {
+                            for (name, flagged) in
+                                [("heartRateValues", false), ("abnormalHRValuesArray", true)]
                             {
-                                heart_samples.extend(samples.iter().filter_map(heart_sample));
+                                if let Some(Value::Array(samples)) = fields.remove(name) {
+                                    heart_samples.extend(samples.into_iter().filter_map(
+                                        |sample| {
+                                            heart_sample(sample, flagged).map(|row| (flagged, row))
+                                        },
+                                    ));
+                                }
                             }
                         }
                         let mut record = normalize(record);
@@ -68,27 +75,25 @@ impl Tools {
                             trim_samples(dataset, &mut record);
                         }
                         if present(&record) {
-                            if let Some(fields) = record.as_object_mut() {
-                                if !fields.get("date").is_some_and(Value::is_string) {
-                                    let date = fields
-                                        .get("calendarDate")
-                                        .and_then(|value| {
-                                            value.as_str().or_else(|| value["localDate"].as_str())
-                                        })
-                                        .or_else(|| {
-                                            fields.get("summaryDate").and_then(Value::as_str)
-                                        });
-                                    if let Some(date) = date
-                                        .map(str::to_owned)
-                                        .or_else(|| (current == last).then(|| current.to_string()))
+                            if let Some(fields) = record.as_object_mut()
+                                && !fields.get("date").is_some_and(Value::is_string)
+                            {
+                                let date = fields
+                                    .get("calendarDate")
+                                    .and_then(|value| {
+                                        value.as_str().or_else(|| value["localDate"].as_str())
+                                    })
+                                    .or_else(|| fields.get("summaryDate").and_then(Value::as_str));
+                                if let Some(date) = date
+                                    .map(str::to_owned)
+                                    .or_else(|| (current == last).then(|| current.to_string()))
+                                {
+                                    // DateWeightDTO also has a raw local date in epoch milliseconds.
+                                    if let Some(raw) = fields
+                                        .insert("date".into(), json!(date))
+                                        .filter(Value::is_number)
                                     {
-                                        // DateWeightDTO also has a raw local date in epoch milliseconds.
-                                        if let Some(raw) = fields
-                                            .insert("date".into(), json!(date))
-                                            .filter(Value::is_number)
-                                        {
-                                            fields.insert("dateEpochMs".into(), raw);
-                                        }
+                                        fields.insert("dateEpochMs".into(), raw);
                                     }
                                 }
                             }
@@ -139,7 +144,25 @@ impl Tools {
                     data["records"] = json!(info);
                 }
             }
-            return request.list(data, "samples", heart_samples, missing);
+            return request.page(heart_samples.len(), missing, |range| {
+                let mut payload = data.clone();
+                let mut normal = Vec::new();
+                let mut flagged = Vec::new();
+                for (abnormal, sample) in &heart_samples[range.clone()] {
+                    if *abnormal {
+                        flagged.push(sample);
+                    } else {
+                        normal.push(sample);
+                    }
+                }
+                if !normal.is_empty() {
+                    payload["samples"] = json!(normal);
+                }
+                if !flagged.is_empty() {
+                    payload["abnormalSamples"] = json!(flagged);
+                }
+                payload
+            });
         }
         if request.full || dataset == "weight_goals" {
             return page_records(request, data, values, missing, sample_fields(dataset));
@@ -284,7 +307,7 @@ fn sample_fields(dataset: &str) -> &'static [&'static str] {
     }
 }
 
-fn heart_sample(sample: &Value) -> Option<Value> {
+fn heart_sample(sample: Value, flagged: bool) -> Option<Value> {
     let time = sample.get(0)?;
     let bpm = sample.get(1)?.as_u64().filter(|value| *value <= 254)?;
     let timestamp = if let Some(value) = time.as_i64() {
@@ -292,6 +315,11 @@ fn heart_sample(sample: &Value) -> Option<Value> {
     } else {
         utc_timestamp(time.as_str()?)?
     };
+    let mut sample = sample;
+    if flagged {
+        sample[0] = json!(timestamp);
+        return Some(sample);
+    }
     Some(json!([timestamp, bpm]))
 }
 
@@ -302,11 +330,11 @@ fn array_slot<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Value> {
     value.get_mut(key)
 }
 
-fn page_records<'a>(
+fn page_records(
     request: &Request<'_>,
     base: Value,
     mut records: Vec<Value>,
-    missing: Vec<(&'a str, Missing)>,
+    missing: Vec<(&str, Missing)>,
     sample_keys: &[&str],
 ) -> Result<Value> {
     if sample_keys.is_empty() {

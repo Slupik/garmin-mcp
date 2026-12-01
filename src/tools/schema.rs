@@ -76,7 +76,8 @@ fn data_fields(name: &str) -> Value {
             "dataset":{"enum":super::wellness::DATASETS},"range":range(),
             "records":list(raw("the selected wellness dataset")),
             "columns":{"type":"array","items":string()},
-            "samples":list(json!({"type":"array","minItems":2,"maxItems":2,"prefixItems":[instant(),integer()]}))
+            "samples":list(json!({"type":"array","minItems":2,"maxItems":2,"prefixItems":[instant(),integer()]})),
+            "abnormalSamples":list(json!({"type":"array","minItems":2,"prefixItems":[instant(),integer()]}))
         }),
         "garmin_nutrition" => {
             let macros = numeric_fields(&["kcal", "proteinG", "carbsG", "fatG"]);

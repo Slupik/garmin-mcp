@@ -356,6 +356,19 @@ class GarminOffline(unittest.TestCase):
                 self.assertEqual(call(rpc,"garmin_wellness_detail",dataset="hrv",date=day),
                                  {"status":"no_data","missing":[{"component":"hrv","reason":"upstream_204"}]})
 
+    def test_full_heart_rate_pages_flagged_readings_after_regular_samples(self):
+        day = "2026-11-30"
+        hr = {"calendarDate":{"localDate":day},"heartRateValues":[[1795993200000,58]],
+              "abnormalHRValuesArray":[[1795993320000,160,"high"]]}
+        with mock(responses={"/wellness-service/wellness/dailyHeartRate":(200,hr)}) as (url,_):
+            with stdio(url) as rpc:
+                args = {"dataset":"heart_rate","date":day,"detail":"full","pageSize":1}
+                first = call(rpc,"garmin_wellness_detail",**args)
+                self.assertEqual(first["data"]["samples"][0],["2026-11-29T23:00:00Z",58])
+                second = call(rpc,"garmin_wellness_detail",cursor=first["nextCursor"],**args)
+                self.assertEqual(second["data"]["abnormalSamples"],[["2026-11-29T23:02:00Z",160,"high"]])
+                self.assertNotIn("nextCursor",second)
+
     def test_full_wellness_weight_keeps_every_weigh_in_and_body_composition(self):
         day = "2026-11-30"
         samples = [{"calendarDate":day,"weight":81.5,"bodyFat":17.5,"timestampGMT":1795993200000},
