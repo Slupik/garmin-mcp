@@ -534,12 +534,20 @@ class GarminOffline(unittest.TestCase):
                     {"metric":"body_battery_end","date":previous,"value":25},
                 ])
 
+    def test_day_catalog_distinguishes_daily_intensity_credit_from_weekly_goal(self):
+        with stdio("http://127.0.0.1:1") as rpc:
+            day = next(tool for tool in rpc("tools/list")["tools"] if tool["name"] == "garmin_day")
+        properties = day["outputSchema"]["properties"]["data"]["properties"]
+        self.assertIn("weekly",properties["intensityMinutesGoal"]["description"])
+        self.assertIn("for this day",properties["intensityMinutes"]["description"])
+
     def test_day_keeps_zero_metrics_and_counts_both_activity_sources(self):
         day = "2026-11-30"
         def daily(query):
             self.assertEqual(query["calendarDate"], [day])
             return 200, {"totalSteps":0,"dailyStepGoal":9000,"totalKilocalories":2200,
-                         "bodyBatteryMostRecentValue":35,"moderateIntensityMinutes":10,"vigorousIntensityMinutes":12}
+                         "bodyBatteryMostRecentValue":35,"moderateIntensityMinutes":10,
+                         "vigorousIntensityMinutes":12,"intensityMinutesGoal":150}
         hydration = {"calendarDate":day,"valueInML":0,"goalInML":2000}
         paths = {"/usersummary-service/usersummary/daily":daily,
                  f"/usersummary-service/stats/hydration/daily/{day}/{day}":(200,[hydration]),
@@ -549,7 +557,7 @@ class GarminOffline(unittest.TestCase):
             with stdio(url) as rpc:
                 self.assertEqual(call(rpc, "garmin_day", date=day)["data"], {
                     "date":day,"steps":0,"stepsGoal":9000,"caloriesBurnedKcal":2200,
-                    "bodyBatteryEnd":35,"intensityMinutes":34,"recordedActivityCount":1,
+                    "bodyBatteryEnd":35,"intensityMinutes":34,"intensityMinutesGoal":150,"recordedActivityCount":1,
                     "wellnessActivityCount":1,"hydrationMl":0,"hydrationGoalMl":2000})
 
     def test_recovery_returns_sleep_with_explicit_missing_hrv(self):

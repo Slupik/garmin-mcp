@@ -26,12 +26,14 @@ pub fn output(name: &str) -> Value {
 fn data_fields(name: &str) -> Value {
     match name {
         "garmin_day" => fields(&[
-            json!({"date":date_schema()}),
+            json!({
+                "date":date_schema(),
+                "intensityMinutes":described(number(), "Intensity minutes credited for this day. Each vigorous minute counts twice."),
+                "intensityMinutesGoal":described(number(), "Garmin's weekly target in credited intensity minutes.")
+            }),
             numeric_fields(&[
                 "steps",
                 "stepsGoal",
-                "intensityMinutes",
-                "intensityMinutesGoal",
                 "distanceM",
                 "caloriesBurnedKcal",
                 "restingHrBpm",

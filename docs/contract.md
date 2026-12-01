@@ -8,7 +8,7 @@ Arguments are optional unless marked **required**. Each description says when to
 
 | Tool | When to use it | Arguments | Result data |
 |---|---|---|---|
-| `garmin_day` | Get a quick picture of one day or check progress toward daily movement goals. | `date` | `date`, steps and goal, intensity minutes and goal, distance, calories burned, resting HR, stress, latest or end-of-day Body Battery, hydration and goal, plus recorded and wellness activity counts. |
+| `garmin_day` | Get a quick picture of one day or check progress toward daily movement goals. | `date` | `date`, steps and goal, daily intensity minutes and the weekly intensity-minutes goal, distance, calories burned, resting HR, stress, latest or end-of-day Body Battery, hydration and goal, plus recorded and wellness activity counts. |
 | `garmin_recovery` | Review last night's sleep and the Garmin measurements that give it context. | `date` defaults to today, `detail` | Sleep duration, score and stages, HRV and Garmin's HRV status, resting HR, overnight SpO₂ if available, and Body Battery context. `full` adds sleep timing, naps, sleep need and Garmin feedback. Use `garmin_wellness_detail` for readings. |
 | `garmin_trends` | Compare selected measurements over a week, month, or custom period. | `metrics` **required** (1–6 distinct values), `startDate`, `endDate`, `sports`, `activityType`, `activitySubType`, `detail`, paging | `range` and `stats` with the fields defined for each metric below. `full` adds paged daily values. |
 | `garmin_wellness_detail` | Inspect an individual wellness dataset, individual weigh-ins, or all-day samples. | `dataset` **required**, `date` or `startDate` and `endDate`, `detail`, paging. `chunks` (positive integer) applies only to Body Battery reports. | `dataset`, `range`, and dated records with Garmin's documented details. `full` adds available samples or nested events. |
@@ -91,7 +91,7 @@ The examples show synthetic tool result bodies, before the MCP envelope.
 `garmin_day({"date":"2026-11-30"})`
 
 ```json
-{"status":"ok","data":{"date":"2026-11-30","steps":8421,"stepsGoal":10000,"intensityMinutes":34,"intensityMinutesGoal":30,"distanceM":6200,"caloriesBurnedKcal":2350,"restingHrBpm":52,"stressAvg":24,"bodyBatteryEnd":35,"hydrationMl":1800,"hydrationGoalMl":2400,"recordedActivityCount":1,"wellnessActivityCount":2}}
+{"status":"ok","data":{"date":"2026-11-30","steps":8421,"stepsGoal":10000,"intensityMinutes":34,"intensityMinutesGoal":150,"distanceM":6200,"caloriesBurnedKcal":2350,"restingHrBpm":52,"stressAvg":24,"bodyBatteryEnd":35,"hydrationMl":1800,"hydrationGoalMl":2400,"recordedActivityCount":1,"wellnessActivityCount":2}}
 ```
 
 `garmin_recovery({"date":"2026-11-30"})`
