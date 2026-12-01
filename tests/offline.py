@@ -12,6 +12,7 @@ import threading
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit, parse_qs
 from datetime import datetime, timezone
 
@@ -149,6 +150,13 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def setUp(self):
+        cache = tempfile.TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        environment = patch.dict(os.environ, {"GARMIN_CACHE_DIR":cache.name})
+        environment.start()
+        self.addCleanup(environment.stop)
+
     def test_stateless_http_discovery_catalog_negotiation_and_tool_call(self):
         names = {"garmin_day","garmin_recovery","garmin_trends","garmin_wellness_detail","garmin_nutrition",
                  "garmin_activities","garmin_activity","garmin_strength_sets","garmin_reference"}
@@ -219,7 +227,7 @@ class GarminOffline(unittest.TestCase):
                     self.assertEqual(call(rpc,"garmin_strength_sets",activityId=id)["status"],"ok")
                 self.assertEqual(requests[endpoint],1)
                 [entry] = list(Path(scoped).glob("*.fit"))
-                self.assertEqual(entry.read_bytes()[-len(fit):],fit)
+                self.assertEqual(entry.read_bytes(),fit)
                 self.assertFalse(list(Path(scoped).glob("*.zip")))
 
     def test_strength_limits_zip_and_fit_and_keeps_corrupt_fit_out_of_cache(self):
@@ -492,6 +500,23 @@ class GarminOffline(unittest.TestCase):
                 self.assertEqual(requests[PROFILE], 3)
                 for entry in Path(scoped).iterdir():
                     self.assertEqual(entry.stat().st_mode & 0o077, 0)
+
+    def test_cache_evicts_expired_before_a_fresh_older_entry(self):
+        payload = {"measurementSystem": "m" * 280}
+        cache = {"GARMIN_CACHE_MAX_BYTES": "850","GARMIN_CACHE_TARGET_BYTES": "660",
+                 "GARMIN_CACHE_TODAY_TTL_SECONDS":"1"}
+        with mock(responses={PROFILE:(200,payload)}) as (url,requests):
+            with stdio(url,**cache) as rpc:
+                self.assertEqual(call(rpc,"garmin_reference",section="profile")["status"],"ok")
+            with stdio(url.replace("127.0.0.1","localhost"),GARMIN_CACHE_HISTORY_TTL_SECONDS="2",**cache) as rpc:
+                self.assertEqual(call(rpc,"garmin_reference",section="profile")["status"],"ok")
+            time.sleep(2.1)
+            with mock(responses={PROFILE:(200,payload)}) as (third,_):
+                with stdio(third,**cache) as rpc:
+                    self.assertEqual(call(rpc,"garmin_reference",section="profile")["status"],"ok")
+            with stdio(url,**cache) as rpc:
+                self.assertEqual(call(rpc,"garmin_reference",section="profile")["status"],"ok")
+            self.assertEqual(requests[PROFILE],2)
 
     def test_profile_keeps_exact_ids_and_reuses_the_exchanged_jwt(self):
         with mock(responses={PROFILE: (200, {"userId": 9007199254740993, "measurementSystem": "metric"})}) as (url, requests):
