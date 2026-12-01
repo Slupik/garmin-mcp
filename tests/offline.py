@@ -433,6 +433,35 @@ class GarminOffline(unittest.TestCase):
                 self.assertNotIn("stats",second["data"])
                 self.assertEqual(second["data"]["series"][0]["metric"],"resting_hr")
 
+    def test_trend_catalog_describes_units_for_summaries_and_daily_series(self):
+        with stdio("http://127.0.0.1:1") as rpc:
+            catalog = {tool["name"]:tool for tool in rpc("tools/list")["tools"]}
+        output = catalog["garmin_trends"]["outputSchema"]["properties"]["data"]["properties"]
+        metrics = output["stats"]["properties"]
+        series = output["series"]["items"]["properties"]["value"]["description"]
+        measurements = [
+            ("steps",("avgPerDay",),"steps"), ("hydration",("avgPerDay",),"mL"),
+            ("calories_burned",("avgPerDay",),"kcal"), ("active_calories",("total",),"kcal"),
+            ("intensity_minutes",("vigorousTotal",),"minutes"),
+            ("activity_count",("total",),"activities"), ("activity_duration",("total",),"seconds"),
+            ("activity_distance",("total",),"metres"), ("stress",("highestDay","value"),"points"),
+            ("body_battery_end",("avg",),"points"), ("resting_hr",("latest","value"),"bpm"),
+            ("sleep_duration",("avg",),"seconds"), ("sleep_score",("avg",),"points"),
+            ("overnight_hrv",("median",),"milliseconds"), ("sleep_spo2",("avg",),"percent"),
+            ("sleep_respiration",("avg",),"breaths/min"), ("weight",("change",),"kg"),
+            ("vo2max",("latest","value"),"mL/kg/min"),
+        ]
+        for metric, fields, unit in measurements:
+            with self.subTest(metric=metric):
+                schema = metrics[metric]
+                if metric == "vo2max":
+                    schema = schema["additionalProperties"]
+                for field in fields:
+                    schema = schema["properties"][field]
+                self.assertIn(unit,schema["description"])
+                series_unit = "credited minutes" if metric == "intensity_minutes" else unit
+                self.assertIn(f"{metric} ({series_unit})",series)
+
     def test_activity_and_trend_output_rounds_after_aggregation(self):
         start, end = "2026-11-23", "2026-11-29"
         duration = 8113.113037109375

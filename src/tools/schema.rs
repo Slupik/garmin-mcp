@@ -67,9 +67,15 @@ fn data_fields(name: &str) -> Value {
                     .map(|name| ((*name).into(), metric_stats(name)))
                     .collect(),
             );
+            let series_units = METRICS
+                .iter()
+                .map(|metric| format!("{metric} ({})", trend_unit(metric)))
+                .collect::<Vec<_>>()
+                .join(", ");
             json!({"range":range(),"stats":object(stats),"includesInProgressDay":{"type":"boolean"},
             "series":list(json!({"type":"object","required":["metric","date","value"],"properties":{
-                "metric":{"enum":METRICS},"date":date_schema(),"value":number(),"category":string()
+                "metric":{"enum":METRICS},"date":date_schema(),"category":string(),
+                "value":described(number(), format!("Daily value by metric. {series_units}."))
             }}))})
         }
         "garmin_wellness_detail" => json!({
@@ -144,35 +150,75 @@ fn activity() -> Value {
 }
 
 fn metric_stats(metric: &str) -> Value {
-    let point = || object(json!({"date":date_schema(),"value":number()}));
-    let comparison_fields = || json!({"first":point(),"latest":point(),"change":number()});
-    let coverage = || json!({"coverageDays":integer()});
+    let unit = trend_unit(metric);
+    let measurement = || described(number(), format!("Measured in {unit}."));
+    let per_day = || described(number(), format!("Measured in {unit} per observed day."));
+    let point = || object(json!({"date":date_schema(),"value":measurement()}));
+    let comparison_fields = || json!({"first":point(),"latest":point(),"change":measurement()});
+    let coverage = || json!({"coverageDays":described(integer(), "Number of days with a value.")});
+    let goal_days = || {
+        described(
+            comparison("met"),
+            "Counts days with a value and a positive daily goal.",
+        )
+    };
     let parts = match metric {
-        "steps" => json!({"total":number(),"avgPerDay":number(),"goalDays":comparison("met")}),
-        "hydration" => json!({"avgPerDay":number(),"goalDays":comparison("met")}),
-        "calories_burned" => json!({"avgPerDay":number()}),
-        "active_calories" => numeric_fields(&["total", "avgPerDay"]),
+        "steps" => json!({"total":measurement(),"avgPerDay":per_day(),"goalDays":goal_days()}),
+        "hydration" => json!({"avgPerDay":per_day(),"goalDays":goal_days()}),
+        "calories_burned" => json!({"avgPerDay":per_day()}),
+        "active_calories" => json!({"total":measurement(),"avgPerDay":per_day()}),
         "intensity_minutes" => {
-            json!({"total":number(),"moderateTotal":number(),"vigorousTotal":number(),
-            "goalWeeks":comparison("met")})
+            json!({
+                "total":described(number(), "Credited minutes. Each vigorous minute counts twice."),
+                "moderateTotal":described(number(), "Unweighted minutes of moderate intensity."),
+                "vigorousTotal":described(number(), "Unweighted minutes of vigorous intensity."),
+                "goalWeeks":described(comparison("met"), "Counts completed weeks with seven days of data and a positive weekly goal.")
+            })
         }
-        "activity_count" => json!({"total":integer(),"activeDays":integer()}),
+        "activity_count" => json!({"total":described(integer(), "Number of matching activities."),
+            "activeDays":described(integer(), "Number of days with at least one match.")}),
         "activity_duration" | "activity_distance" => {
-            json!({"total":number(),"activitiesWithValue":integer(),
-            "matchedActivities":integer()})
+            json!({"total":measurement(),
+                "activitiesWithValue":described(integer(), "Number of activities contributing to the total."),
+                "matchedActivities":described(integer(), "Number of activities matching the filters.")})
         }
-        "stress" => json!({"avg":number(),"highestDay":point()}),
-        "body_battery_end" => json!({"avg":{"type":"number","description":
-            "Mean end-of-day Body Battery. For completed days without an end-of-day value, uses Garmin's latest reading for that day."}}),
-        "resting_hr" | "overnight_hrv" => json!({"median":number(),"latest":point()}),
+        "stress" => json!({"avg":measurement(),"highestDay":point()}),
+        "body_battery_end" => json!({"avg":described(number(),
+            "Mean end-of-day Body Battery in points. For completed days without an end-of-day value, uses Garmin's latest reading for that day.")}),
+        "resting_hr" | "overnight_hrv" => json!({"median":measurement(),"latest":point()}),
         "weight" => comparison_fields(),
         "vo2max" => {
             return json!({"type":"object","additionalProperties":
             object(fields(&[coverage(),comparison_fields()]))});
         }
-        _ => json!({"avg":number()}),
+        _ => json!({"avg":measurement()}),
     };
     object(fields(&[coverage(), parts]))
+}
+
+fn trend_unit(metric: &str) -> &'static str {
+    match metric {
+        "steps" => "steps",
+        "hydration" => "mL",
+        "calories_burned" | "active_calories" => "kcal",
+        "intensity_minutes" => "credited minutes",
+        "activity_count" => "activities",
+        "activity_duration" | "sleep_duration" => "seconds",
+        "activity_distance" => "metres",
+        "stress" | "body_battery_end" | "sleep_score" => "points",
+        "resting_hr" => "bpm",
+        "overnight_hrv" => "milliseconds",
+        "sleep_spo2" => "percent",
+        "sleep_respiration" => "breaths/min",
+        "weight" => "kg",
+        "vo2max" => "mL/kg/min",
+        _ => unreachable!("catalog trend metric"),
+    }
+}
+
+fn described(mut schema: Value, description: impl Into<String>) -> Value {
+    schema["description"] = json!(description.into());
+    schema
 }
 
 fn comparison(success: &str) -> Value {
