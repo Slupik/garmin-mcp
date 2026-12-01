@@ -8,12 +8,22 @@ START = 1_164_729_600  # FIT epoch seconds
 EPOCH = 631_065_600
 
 
+def _crc_table():
+    table = []
+    for value in range(256):
+        for _ in range(8):
+            value = (value >> 1) ^ (0xA001 if value & 1 else 0)
+        table.append(value)
+    return table
+
+
+CRC_TABLE = _crc_table()
+
+
 def crc(data):
     value = 0
     for byte in data:
-        value ^= byte
-        for _ in range(8):
-            value = (value >> 1) ^ (0xA001 if value & 1 else 0)
+        value = (value >> 8) ^ CRC_TABLE[(value ^ byte) & 0xFF]
     return value
 
 
