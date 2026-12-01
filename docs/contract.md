@@ -10,7 +10,7 @@ Arguments are optional unless marked **required**. Each description says when to
 |---|---|---|---|
 | `garmin_day` | Get a quick picture of one day or check progress toward daily movement goals. | `date` | `date`, steps and goal, intensity minutes and goal, distance, calories burned, resting HR, stress, latest or end-of-day Body Battery, hydration and goal, plus recorded and wellness activity counts. |
 | `garmin_recovery` | Review last night's sleep and the Garmin measurements that give it context. | `date` defaults to today, `detail` | Sleep duration, score and stages, HRV and Garmin's HRV status, resting HR, overnight SpO₂ if available, and Body Battery context. `full` adds sleep timing, naps, sleep need and Garmin feedback. Use `garmin_wellness_detail` for readings. |
-| `garmin_trends` | Compare selected measurements over a week, month, or custom period. | `metrics` **required** (1–6), `startDate`, `endDate`, `sports` (Garmin FIT sport keys for VO₂ max), `detail`, paging | `range` and stats by metric. `full` adds ascending dated values. VO₂ max series stay separate by Garmin category, including `generic` where supplied. |
+| `garmin_trends` | Compare selected measurements over a week, month, or custom period. | `metrics` **required** (1–6 distinct values), `startDate`, `endDate`, `sports`, `activityType`, `activitySubType`, `detail`, paging | `range` and `stats` with the fields defined for each metric below. `full` adds paged daily values. |
 | `garmin_wellness_detail` | Inspect an individual wellness dataset, individual weigh-ins, or all-day samples. | `dataset` **required**, `date` or `startDate` and `endDate`, `detail`, paging. `chunks` (positive integer) applies only to Body Battery reports. | `dataset`, `range`, and dated records with Garmin's documented details. `full` adds available samples or nested events. |
 | `garmin_nutrition` | Compare logged intake with Garmin goals or inspect meals and food entries. | `date` or `startDate` and `endDate`, `mealId` (decimal string, single day only), `detail`, paging | Daily calories and macros alongside Garmin targets, plus `goalDays` by nutrient for ranges. `full` adds paged food entries with meal, servings, and available nutrients. A meal filter returns a meal-scoped comparison where Garmin supplies meal totals and goals. |
 | `garmin_activities` | Find workouts by date, sport, text, distance, or any of Garmin's documented search filters. | `startDate`, `endDate`, `filters` (below), `detail`, paging | Matching activities in the requested order, with exact IDs, name, local start, type and key measures. `full` adds available search details, including Garmin's exercise-set summaries. |
@@ -18,10 +18,37 @@ Arguments are optional unless marked **required**. Each description says when to
 | `garmin_strength_sets` | Read the work and rest sets recorded by the watch, with HR per set. | `activityId` **required**, paging | `activityId`, session totals and ordered sets. Each set has an index, type, start, duration, available exercise category and name, reps, weight, and average and maximum HR when available. |
 | `garmin_reference` | Look up account settings, HR zones, Fitness Age, cycle data, or valid activity type keys. | `section` **required** = `profile`, `heart_rate_zones`, `fitness_age`, `menstrual_cycle`, or `activity_types`. `date` applies to Fitness Age and cycle data. `detail`, paging. Section options below. | `section` and the selected data. Profile settings and zone definitions are passed through as typed records. Activity types include parent/child keys and can be paged. `full` adds Fitness Age components or the cycle day view, depending on section. |
 
-- Trend metrics are `steps`, `hydration`, `stress`, `body_battery`, `resting_hr`, `spo2`, `sleep_duration`, `sleep_score`, `hrv`, `weight`, `vo2max`. Each numeric series reports sample count, average, minimum, maximum, first, last and change. First and last include dates. Steps and hydration also report totals and `goalDays: {met, compared}`. A day enters the denominator only when both a reading and a positive goal exist. Weight trends use the latest reading each day. Missing values are excluded from calculations. A change requires at least two observations.
 - Wellness datasets are `daily_summary` (Garmin single-day summary), `daily_summaries` (Garmin V2 range, including respiration and jet lag when present), `steps`, `stress`, `hydration`, `body_battery`, `heart_rate`, `spo2`, `wellness_activities`, `sleep`, `hrv`, `weight`, `weight_goals`. `heart_rate` with `detail: "full"` returns the all-day readings at Garmin's available resolution. Detailed `weight` returns every reading, with body composition when available. The sleep and HRV views use Garmin's detailed single-day operations for full single-day records and their summary operations for ranges.
 - Nutrition `goalDays` reports `{atOrAbove, compared}` for calories and each macro. A day enters the denominator only when Garmin supplies a logged total and a positive target for that nutrient.
 - Section options are `generateDefaults` for `heart_rate_zones`, `fullHistoryScan` for `fitness_age`, and `todayDate`, `reducedResponse`, `includeBabyMovement` and `includeAnalysis` for the full `menstrual_cycle` view. Baby-movement data is opt-in. Cycle data is fetched when the caller selects that section.
+
+### Trend aggregations
+
+| Metric | Daily value and unit | Summary fields |
+|---|---|---|
+| `steps` | Garmin daily step count | `total`, `avgPerDay`, `goalDays` |
+| `hydration` | Logged daily intake, mL | `avgPerDay`, `goalDays` |
+| `calories_burned` | Garmin's estimated daily total expenditure, kcal | `avgPerDay` |
+| `active_calories` | Garmin's estimated daily activity expenditure, kcal | `total`, `avgPerDay` |
+| `intensity_minutes` | Garmin goal credit, in minutes. One minute of moderate intensity earns one minute of credit and one minute of vigorous intensity earns two. | `total` (credited minutes), `moderateTotal`, `vigorousTotal` (unweighted minutes), `goalWeeks` when comparable |
+| `activity_count` | Number of matching recorded activities by local start date | `total`, `activeDays` (dates with at least one match) |
+| `activity_duration` | Sum of available timer times for matching activities, seconds | `total`, `activitiesWithValue`, `matchedActivities` |
+| `activity_distance` | Sum of available distances for matching activities, metres | `total`, `activitiesWithValue`, `matchedActivities` |
+| `stress` | Garmin's daily average stress score | `avg`, `highestDay` (highest daily average, most recent date on a tie) |
+| `body_battery_end` | Garmin's end-of-day Body Battery, points | `avg` |
+| `resting_hr` | Garmin's daily resting heart rate, bpm | `median`, `latest` |
+| `sleep_duration` | Seconds asleep in the main sleep session | `avg` |
+| `sleep_score` | Garmin's overall score for the main sleep session, points | `avg` |
+| `overnight_hrv` | Garmin's mean HRV for that night, ms | `median`, `latest` |
+| `sleep_spo2` | Garmin's average SpO₂ during the main sleep session, percent | `avg` |
+| `sleep_respiration` | Garmin's average respiration during the main sleep session, breaths/min | `avg` |
+| `weight` | Latest weigh-in on each local date, kg | `first`, `latest`, `change` |
+| `vo2max` | Garmin daily VO₂ max estimate, mL/kg/min, per Garmin category (including `generic` when supplied) | `first`, `latest`, `change`, separately by category |
+
+- Each summary includes `coverageDays`, the number of dates with a valid daily value. Averages give equal weight to observed dates and divide by `coverageDays`. Medians use those same dates. `first`, `latest`, and `highestDay` are `{date, value}`. `change` is the latest value minus the first and requires two distinct dates. For weight and VO₂ max with a single observed date, the only comparison field is `latest`.
+- `goalDays: {met, compared}` counts dates with both a daily value and a positive same-day goal. For intensity minutes use dates with both moderate and vigorous minutes and compute all three totals over those same dates. `goalWeeks: {met, compared}` counts completed Garmin calendar weeks fully inside the request, with daily credit for all seven dates and a positive Garmin goal known to apply to that week. In both fields, reaching or exceeding the target counts as `met`. Omit a goal comparison with zero eligible periods. [Garmin activity goals](https://support.garmin.com/en-AU/?faq=LbmCWXit2h5eY4ytvUUeT6), [Garmin intensity minutes](https://support.garmin.com/zh-HK/?faq=pNU9nnDzzGAHmEavp9rpY8)
+- `sports` takes Garmin FIT sport keys and applies to `vo2max` only. `activityType` and `activitySubType` take the same Garmin activity keys as `garmin_activities` and apply to the three activity metrics only. Use all matching search pages and exclude multisport child activities to avoid double counting. After a successful search, dates with no matches have zero activity count, duration and distance. For dates with matches, sum the available duration or distance and omit the daily value when every matching record lacks that field. If matches exist but none have the requested field across the period, return the metric as missing. A failed search page fails the affected metrics. [Garmin Personal API Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
+- `detail: "full"` adds `data.series` rows as `{metric, date, value, category?}`, ordered by date, metric and category. `category` is present for VO₂ max. Return the summary for the whole selection on the first page. A range including today can include observations so far and reports `data.includesInProgressDay: true`.
 
 ### Activity filters
 
@@ -70,10 +97,10 @@ The examples show synthetic tool result bodies, before the MCP envelope.
 {"status":"partial","data":{"date":"2026-11-30","sleep":{"durationSec":26520,"score":84,"deepSec":4800,"lightSec":15000,"remSec":6720},"restingHrBpm":52,"overnightSpO2Pct":96,"bodyBatteryCharged":54},"missing":[{"component":"hrv","reason":"upstream_204"}]}
 ```
 
-`garmin_trends({"startDate":"2026-11-01","endDate":"2026-11-30","metrics":["vo2max"]})`
+`garmin_trends({"startDate":"2026-11-01","endDate":"2026-11-30","metrics":["steps","activity_count","activity_distance","vo2max"],"activityType":"running"})`
 
 ```json
-{"status":"ok","data":{"range":{"startDate":"2026-11-01","endDate":"2026-11-30"},"stats":{"vo2max":{"generic":{"unit":"mL/kg/min","count":8,"avg":47.9,"min":47,"max":49,"first":{"date":"2026-11-02","value":47},"last":{"date":"2026-11-29","value":49},"change":2}}}}}
+{"status":"ok","data":{"range":{"startDate":"2026-11-01","endDate":"2026-11-30"},"stats":{"steps":{"coverageDays":28,"total":231000,"avgPerDay":8250,"goalDays":{"met":12,"compared":27}},"activity_count":{"coverageDays":30,"total":12,"activeDays":11},"activity_distance":{"coverageDays":29,"total":96200,"activitiesWithValue":11,"matchedActivities":12},"vo2max":{"generic":{"coverageDays":8,"first":{"date":"2026-11-02","value":47},"latest":{"date":"2026-11-29","value":49},"change":2}}}}}
 ```
 
 `garmin_wellness_detail({"date":"2026-11-30","dataset":"heart_rate","detail":"full","pageSize":2})`
