@@ -2,6 +2,7 @@ mod activity;
 mod daily;
 mod paging;
 mod trends;
+mod wellness;
 
 use self::paging::Request;
 use crate::{
@@ -27,6 +28,21 @@ struct Definition {
 
 static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     vec![
+        definition(
+            "garmin_wellness_detail",
+            "Inspect an individual wellness dataset, individual weigh-ins, or all-day samples. Detailed all-day heart-rate samples are [RFC 3339 time, bpm]. Raw weight uses the documented Garmin units (kg for weigh-ins and grams for goals).",
+            fields(&[
+                range_fields(),
+                date_field(),
+                detail_field(),
+                paging_fields(10, 500),
+                json!({
+                  "dataset":{"enum":wellness::DATASETS},
+                  "chunks":{"type":"integer","minimum":1,"maximum":2147483647,"description":"Number of intervals per day for body_battery only."}
+                }),
+            ]),
+            &["dataset"],
+        ),
         definition(
             "garmin_trends",
             "Compare selected measurements over a week, month, or custom period.",
@@ -121,7 +137,13 @@ impl Tools {
                 error.instance_path()
             )));
         }
-        let request = Request::new(self, name, arguments, false)?;
+        let samples = name == "garmin_wellness_detail"
+            && arguments["detail"] == "full"
+            && matches!(
+                arguments["dataset"].as_str(),
+                Some("heart_rate" | "body_battery" | "spo2" | "hrv")
+            );
+        let request = Request::new(self, name, arguments, samples)?;
         match name {
             "garmin_reference" => {
                 let profile = self
@@ -134,6 +156,7 @@ impl Tools {
                         .map(|profile| json!({"section":"profile","profile":normalize(profile)})),
                 )
             }
+            "garmin_wellness_detail" => self.wellness(&request).await,
             "garmin_trends" => self.trends(&request).await,
             "garmin_day" => self.day(&request).await,
             "garmin_recovery" => self.recovery(&request).await,
@@ -173,6 +196,10 @@ fn take_fields(value: &Value, mapping: &[(&str, &str)]) -> Value {
             })
             .collect(),
     )
+}
+
+fn date_field() -> Value {
+    json!({"date":date_schema()})
 }
 
 fn range_fields() -> Value {

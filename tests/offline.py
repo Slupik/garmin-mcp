@@ -93,6 +93,35 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_wellness_pages_all_day_hr_at_record_boundaries_and_retains_zero(self):
+        day = "2026-11-30"
+        hr = {"calendarDate":{"localDate":day},"heartRateValues":[[1795993200000,58],[1795993320000,0],[1795993440000,None]]}
+        with mock(responses={"/wellness-service/wellness/dailyHeartRate":(200,hr),
+                             f"/hrv-service/hrv/{day}":(204,None)}) as (url,_):
+            with stdio(url) as rpc:
+                args = {"dataset":"heart_rate","date":day,"detail":"full","pageSize":1}
+                first = call(rpc,"garmin_wellness_detail",**args)
+                self.assertEqual(first["data"]["columns"],["time","bpm"])
+                self.assertEqual(first["data"]["samples"][0],["2026-11-29T23:00:00Z",58])
+                second = call(rpc,"garmin_wellness_detail",cursor=first["nextCursor"],**args)
+                self.assertEqual(second["data"]["samples"][0][1],0)
+                self.assertNotIn("nextCursor",second)
+                self.assertEqual(call(rpc,"garmin_wellness_detail",dataset="hrv",date=day),
+                                 {"status":"no_data","missing":[{"component":"hrv","reason":"upstream_204"}]})
+
+    def test_full_wellness_weight_keeps_every_weigh_in_and_body_composition(self):
+        day = "2026-11-30"
+        samples = [{"calendarDate":day,"weight":81.5,"bodyFat":17.5},
+                   {"calendarDate":day,"weight":80,"bodyFat":0}]
+        with mock(responses={f"/weight-service/weight/all/{day}/{day}":(200,samples)}) as (url,_):
+            with stdio(url) as rpc:
+                args = {"dataset":"weight","date":day,"detail":"full","pageSize":1}
+                first = call(rpc,"garmin_wellness_detail",**args)
+                self.assertEqual(first["data"]["records"][0]["weight"],81.5)
+                second = call(rpc,"garmin_wellness_detail",cursor=first["nextCursor"],**args)
+                self.assertEqual(second["data"]["records"][0]["bodyFat"],0)
+                self.assertNotIn("nextCursor",second)
+
     def test_trends_use_observed_days_goals_ties_categories_and_full_page_scope(self):
         start, end = "2026-11-23", "2026-11-29"
         days = [f"2026-11-{n}" for n in range(23, 30)]
