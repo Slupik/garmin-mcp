@@ -50,6 +50,10 @@ The `filters` object accepts the Garmin query names below. `startDate` and `endD
 
 Sets are ordered as recorded in the FIT file. Use FIT `start_time` and `duration` for each set. Resolve the first category through Garmin's FIT profile and use the matching `category_subtype` name when available. If only the category is known, return only the category. A FIT unknown or invalid category yields neither field. Use the arithmetic mean and maximum of valid HR readings in the interval `[start, end)`. Omit HR for windows with no valid samples. Session totals include work and rest set counts, known work reps, maximum known work weight, and the sum of reps × weight over work sets where both are recorded. Compute totals from FIT precision before rounding. The original download is consumed in memory to produce this response. [Garmin FIT profile and protocol](https://developer.garmin.com/fit/protocol/)
 
+## Disk cache
+
+Persist successful Garmin GET JSON responses in a private, configurable service cache directory. Scope entries to the Garmin host, credential and normalized request. Use a shorter TTL for requests that include today, expire old entries, and enforce a disk size limit. On a miss or an unreadable cache entry, fetch from Garmin. The cache is internal to the service. ZIP and FIT data and the exchanged JWT stay in memory. Cache files contain Garmin data and use service-only permissions.
+
 ## Examples
 
 The examples show synthetic tool result bodies, before the MCP envelope.
