@@ -78,17 +78,26 @@ async fn run() -> std::result::Result<(), String> {
         bytes("GARMIN_CACHE_TODAY_TTL_SECONDS", 300)?,
     )
     .map_err(|error| error.to_string())?;
+    let timezone = setting("GARMIN_TIMEZONE")
+        .unwrap_or_else(|| "Europe/Warsaw".into())
+        .parse()
+        .map_err(|_| "Invalid GARMIN_TIMEZONE (use an IANA timezone)")?;
+    let key = setting("GARMIN_PERSONAL_API_KEY")
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    let cursor_key = ring::hmac::sign(
+        &ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()),
+        b"garmin-mcp cursor signing v1",
+    );
     let garmin = garmin::Garmin::new(
         &setting("GARMIN_PERSONAL_API_BASE_URL").unwrap_or_else(|| API.into()),
-        setting("GARMIN_PERSONAL_API_KEY")
-            .unwrap_or_default()
-            .trim()
-            .into(),
+        key,
         cache,
     )
     .map_err(|error| error.message)?;
     let server = Arc::new(mcp::Server {
-        tools: tools::Tools { garmin },
+        tools: tools::Tools::new(garmin, timezone, cursor_key.as_ref()),
         allowed_hosts,
         requests: tokio::sync::Semaphore::new(4),
     });

@@ -8,10 +8,11 @@ description = "Read-only MCP server for the Garmin Connect Personal API"
 [dependencies]
 axum = "0.8"
 base64 = "0.22"
-chrono = { version = "0.4", features = ["clock"] }
+chrono = { version = "0.4", features = ["clock", "serde"] }
 chrono-tz = "0.10"
 dotenvy = "0.15"
 httpdate = "1"
+jsonschema = { version = "0.37", default-features = false }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 ring = "0.17"
 serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,262 @@
+use super::Tools;
+use crate::result::{Failure, Missing, Result, finish};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use chrono::{Days, NaiveDate};
+use ring::{digest, hmac};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+pub const PAYLOAD_LIMIT: usize = 16 * 1024;
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+pub struct Dates {
+    pub start: Option<NaiveDate>,
+    pub end: Option<NaiveDate>,
+}
+
+impl Dates {
+    pub fn closed(self) -> (NaiveDate, NaiveDate) {
+        (
+            self.start.expect("closed start date"),
+            self.end.expect("closed end date"),
+        )
+    }
+
+    pub fn json(self) -> Value {
+        let (start, end) = self.closed();
+        json!({"startDate":start.to_string(),"endDate":end.to_string()})
+    }
+
+    pub fn contains(self, date: NaiveDate) -> bool {
+        self.start.is_none_or(|start| date >= start) && self.end.is_none_or(|end| date <= end)
+    }
+
+    pub fn each(self) -> impl Iterator<Item = NaiveDate> {
+        let (start, end) = self.closed();
+        start.iter_days().take_while(move |date| *date <= end)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Token {
+    version: u8,
+    signature: String,
+    offset: usize,
+    dates: Dates,
+}
+
+pub struct Request<'a> {
+    pub args: Value,
+    pub dates: Dates,
+    pub today: NaiveDate,
+    pub full: bool,
+    pub offset: usize,
+    pub size: usize,
+    signature: String,
+    key: &'a hmac::Key,
+}
+
+impl<'a> Request<'a> {
+    pub fn new(tools: &'a Tools, name: &str, mut args: Value, samples: bool) -> Result<Self> {
+        let fields = args
+            .as_object_mut()
+            .ok_or_else(|| Failure::invalid("Arguments must be an object."))?;
+        let cursor = fields.remove("cursor");
+        let (default, max) = if samples { (100, 500) } else { (10, 50) };
+        let size = fields
+            .remove("pageSize")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(default) as usize;
+        if size == 0 || size > max {
+            return Err(Failure::invalid(format!(
+                "pageSize must be between 1 and {max}."
+            )));
+        }
+        let signature = URL_SAFE_NO_PAD.encode(digest::digest(
+            &digest::SHA256,
+            json!([name, args]).to_string().as_bytes(),
+        ));
+        let today = tools.today();
+        let (dates, offset) = if let Some(cursor) = cursor {
+            let token = decode(&tools.cursor_key, cursor.as_str().unwrap_or_default())?;
+            if token.signature != signature || token.version != 1 {
+                return Err(invalid_cursor());
+            }
+            (token.dates, token.offset)
+        } else {
+            (resolve_dates(name, &args, today)?, 0)
+        };
+        let full = args["detail"] == "full";
+        Ok(Self {
+            args,
+            dates,
+            today,
+            offset,
+            size,
+            full,
+            signature,
+            key: &tools.cursor_key,
+        })
+    }
+
+    pub fn hot(&self) -> bool {
+        self.dates.contains(self.today)
+    }
+
+    fn next(&self, offset: usize) -> String {
+        let token = Token {
+            version: 1,
+            signature: self.signature.clone(),
+            offset,
+            dates: self.dates,
+        };
+        let mut bytes = serde_json::to_vec(&token).expect("serializable cursor");
+        bytes.extend_from_slice(hmac::sign(self.key, &bytes).as_ref());
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    pub fn page<'m>(
+        &self,
+        count: usize,
+        missing: Vec<(&'m str, Missing)>,
+        render: impl Fn(&std::ops::Range<usize>) -> Value,
+    ) -> Result<Value> {
+        let start = self.offset.min(count);
+        self.chunk(start, count - start, false, missing, |range| {
+            render(&(range.start + start..range.end + start))
+        })
+    }
+
+    pub fn list<'m>(
+        &self,
+        base: Value,
+        field: &str,
+        rows: Vec<Value>,
+        missing: Vec<(&'m str, Missing)>,
+    ) -> Result<Value> {
+        self.page(rows.len(), missing, |range| {
+            let mut payload = base.clone();
+            payload[field] = json!(&rows[range.clone()]);
+            payload
+        })
+    }
+
+    pub fn chunk<'m>(
+        &self,
+        offset: usize,
+        count: usize,
+        more: bool,
+        missing: Vec<(&'m str, Missing)>,
+        render: impl Fn(&std::ops::Range<usize>) -> Value,
+    ) -> Result<Value> {
+        let mut end = count.min(self.size);
+        let mut data = render(&(0..end));
+        if data.to_string().len() > PAYLOAD_LIMIT && end > 0 {
+            let mut low = 0;
+            let mut high = end;
+            while low + 1 < high {
+                let mid = low + (high - low) / 2;
+                if render(&(0..mid)).to_string().len() <= PAYLOAD_LIMIT {
+                    low = mid;
+                } else {
+                    high = mid;
+                }
+            }
+            if low == 0 {
+                return Err(Failure::new(
+                    "response_too_large",
+                    "A record exceeds 16 KiB. Try summary detail when available.",
+                ));
+            }
+            end = low;
+            data = render(&(0..end));
+        }
+        let next = (end < count || more).then(|| self.next(offset + end));
+        finish(Some(data), missing, next)
+    }
+}
+
+pub fn invalid_cursor() -> Failure {
+    Failure::new(
+        "invalid_cursor",
+        "Use the nextCursor from the previous page with the same tool arguments.",
+    )
+}
+
+fn decode(key: &hmac::Key, value: &str) -> Result<Token> {
+    if value.len() > 1024 {
+        return Err(invalid_cursor());
+    }
+    let bytes = URL_SAFE_NO_PAD
+        .decode(value)
+        .map_err(|_| invalid_cursor())?;
+    let split = bytes.len().checked_sub(32).ok_or_else(invalid_cursor)?;
+    let (payload, tag) = bytes.split_at(split);
+    hmac::verify(key, payload, tag).map_err(|_| invalid_cursor())?;
+    serde_json::from_slice(payload).map_err(|_| invalid_cursor())
+}
+
+pub fn parse_date(value: &str) -> Result<NaiveDate> {
+    NaiveDate::parse_from_str(value, "%Y-%m-%d")
+        .ok()
+        .filter(|date| {
+            value.len() == 10
+                && date.format("%Y-%m-%d").to_string() == value
+                && !value.starts_with("0000")
+        })
+        .ok_or_else(|| Failure::invalid("Use a valid local date in YYYY-MM-DD format."))
+}
+
+fn resolve_dates(name: &str, args: &Value, today: NaiveDate) -> Result<Dates> {
+    let parse = |field: &str| args[field].as_str().map(parse_date).transpose();
+    let mut start = parse("startDate")?;
+    let mut end = parse("endDate")?;
+    let date = parse("date")?;
+    if date.is_some() && (start.is_some() || end.is_some()) {
+        return Err(Failure::invalid("Supply date or a date range."));
+    }
+    let max = match name {
+        "garmin_trends" => {
+            let last = end.unwrap_or_else(|| today - Days::new(1));
+            let first = start
+                .or_else(|| last.checked_sub_days(Days::new(29)))
+                .ok_or_else(|| {
+                    Failure::invalid("Trend start date is outside the supported calendar.")
+                })?;
+            start = Some(first);
+            end = Some(last);
+            366
+        }
+        "garmin_wellness_detail" | "garmin_nutrition" => {
+            match (start, end) {
+                (None, None) => {
+                    start = Some(date.unwrap_or(today));
+                    end = start;
+                }
+                (Some(_), Some(_)) => {}
+                _ => {
+                    return Err(Failure::invalid(
+                        "Supply both startDate and endDate for a range.",
+                    ));
+                }
+            }
+            31
+        }
+        "garmin_day" | "garmin_recovery" | "garmin_reference" => {
+            start = Some(date.unwrap_or(today));
+            end = start;
+            1
+        }
+        _ => i64::MAX,
+    };
+    if let (Some(start), Some(end)) = (start, end)
+        && (start > end || end.signed_duration_since(start).num_days() >= max)
+    {
+        return Err(Failure::invalid(if max == i64::MAX {
+            "startDate must be on or before endDate.".into()
+        } else {
+            format!("Supply ordered dates covering at most {max} days.")
+        }));
+    }
+    Ok(Dates { start, end })
+}

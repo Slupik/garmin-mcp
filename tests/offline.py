@@ -93,6 +93,42 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_activity_search_pages_with_exact_ids_and_repeated_filters(self):
+        path = "/activitylist-service/activities/search/activities"
+        def search(query):
+            self.assertEqual(query["excludeChildren"], ["true"])
+            self.assertEqual(query["excludedActivitySubType"], ["trail_running", "treadmill_running"])
+            start, limit = int(query["start"][0]), int(query["limit"][0])
+            return 200, [{"activityId": 9007199254740993 + index, "activityName": str(index),
+                          "startTimeLocal": "2026-11-28 17:10:00", "duration": 0}
+                         for index in range(start, min(start + limit, 3))]
+        with mock(responses={path: search}) as (url, _):
+            args = {"filters": {"excludedActivitySubType": ["trail_running", "treadmill_running"]}, "pageSize": 2}
+            with stdio(url) as rpc:
+                first = call(rpc, "garmin_activities", **args)
+                self.assertEqual(first["data"]["activities"][0],
+                                 {"activityId":"9007199254740993","name":"0","startLocal":"2026-11-28T17:10:00","durationSec":0})
+                second = call(rpc, "garmin_activities", cursor=first["nextCursor"], **args)
+                self.assertEqual(second["data"]["activities"][0]["activityId"], "9007199254740995")
+                self.assertNotIn("nextCursor", second)
+                args["filters"]["search"] = "run"
+                self.assertEqual(call(rpc, "garmin_activities", cursor=first["nextCursor"], **args)["code"], "invalid_cursor")
+
+    def test_workout_steps_are_paged_at_step_boundaries(self):
+        path = "/activity-service/activity/9007199254740993/workouts"
+        workouts = [{"workoutName":"Lower body", "steps":[
+            {"stepIndex":1, "intensity":"ACTIVE", "exerciseName":"BARBELL_BACK_SQUAT"},
+            {"stepIndex":2, "intensity":"REST", "durationType":"TIME", "durationValue":90}]}]
+        with mock(responses={path:(200, workouts)}) as (url, _):
+            with stdio(url) as rpc:
+                args = {"activityId":"9007199254740993","view":"workout","pageSize":1}
+                first = call(rpc, "garmin_activity", **args)
+                self.assertEqual(first["data"]["workouts"][0]["steps"],
+                                 [{"index":1,"type":"work","exercise":"barbell_back_squat"}])
+                second = call(rpc, "garmin_activity", cursor=first["nextCursor"], **args)
+                self.assertEqual(second["data"]["workouts"][0]["steps"],
+                                 [{"index":2,"type":"rest","durationSec":90}])
+
     def test_cache_survives_restart_and_evicts_the_lru_at_the_hard_limit(self):
         payload = {"measurementSystem": "m" * 280}
         with tempfile.TemporaryDirectory() as scoped:
