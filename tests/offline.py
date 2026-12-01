@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import threading
+import tempfile
 import time
 import unittest
 from urllib.parse import urlsplit, parse_qs
@@ -92,6 +93,31 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_cache_survives_restart_and_evicts_the_lru_at_the_hard_limit(self):
+        payload = {"measurementSystem": "m" * 280}
+        with tempfile.TemporaryDirectory() as scoped:
+            cache = {"GARMIN_CACHE_DIR": scoped, "GARMIN_CACHE_MAX_BYTES": "850",
+                     "GARMIN_CACHE_TARGET_BYTES": "660"}
+            # Drive the same endpoint through three distinct normalized host scopes.
+            with mock(responses={PROFILE: (200, payload)}) as (url, requests):
+                for host in (url, url.replace("127.0.0.1", "localhost"), url):
+                    with stdio(host, **cache) as rpc:
+                        self.assertEqual(call(rpc, "garmin_reference", section="profile")["data"]["profile"], payload)
+                self.assertEqual(requests[PROFILE], 2)
+                self.assertEqual(requests[TOKEN_PATH], 2)
+                with mock(responses={PROFILE: (200, payload)}) as (second, other):
+                    with stdio(second, **cache) as rpc:
+                        self.assertEqual(call(rpc, "garmin_reference", section="profile")["status"], "ok")
+                    self.assertEqual(other[PROFILE], 1)
+                with stdio(url, **cache) as rpc:
+                    self.assertEqual(call(rpc, "garmin_reference", section="profile")["status"], "ok")
+                self.assertEqual(requests[PROFILE], 2)
+                with stdio(url.replace("127.0.0.1", "localhost"), **cache) as rpc:
+                    self.assertEqual(call(rpc, "garmin_reference", section="profile")["status"], "ok")
+                self.assertEqual(requests[PROFILE], 3)
+                for entry in Path(scoped).iterdir():
+                    self.assertEqual(entry.stat().st_mode & 0o077, 0)
+
     def test_profile_keeps_exact_ids_and_reuses_the_exchanged_jwt(self):
         with mock(responses={PROFILE: (200, {"userId": 9007199254740993, "measurementSystem": "metric"})}) as (url, requests):
             with stdio(url) as rpc:

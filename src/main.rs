@@ -1,3 +1,4 @@
+mod cache;
 mod garmin;
 mod mcp;
 mod result;
@@ -62,12 +63,28 @@ async fn run() -> std::result::Result<(), String> {
             .ok()
             .or_else(|| settings.get(name).cloned())
     };
+    let bytes = |name, default| {
+        setting(name)
+            .map(|value| value.parse::<u64>().map_err(|_| format!("Invalid {name}")))
+            .unwrap_or(Ok(default))
+    };
+    let cache = cache::Cache::new(
+        setting("GARMIN_CACHE_DIR")
+            .map(Into::into)
+            .unwrap_or_else(cache::default_dir),
+        bytes("GARMIN_CACHE_MAX_BYTES", 5_000_000_000)?,
+        bytes("GARMIN_CACHE_TARGET_BYTES", 4_000_000_000)?,
+        bytes("GARMIN_CACHE_HISTORY_TTL_SECONDS", 86_400)?,
+        bytes("GARMIN_CACHE_TODAY_TTL_SECONDS", 300)?,
+    )
+    .map_err(|error| error.to_string())?;
     let garmin = garmin::Garmin::new(
         &setting("GARMIN_PERSONAL_API_BASE_URL").unwrap_or_else(|| API.into()),
         setting("GARMIN_PERSONAL_API_KEY")
             .unwrap_or_default()
             .trim()
             .into(),
+        cache,
     )
     .map_err(|error| error.message)?;
     let server = Arc::new(mcp::Server {

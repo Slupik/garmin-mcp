@@ -1,3 +1,4 @@
+use crate::cache::Cache;
 use crate::result::{Component, Failure, Missing, Result, present};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
@@ -19,10 +20,11 @@ pub struct Garmin {
     key: String,
     http: Client,
     token: Mutex<Option<Token>>,
+    cache: Arc<Cache>,
 }
 
 impl Garmin {
-    pub fn new(base: &str, key: String) -> Result<Self> {
+    pub fn new(base: &str, key: String, cache: Cache) -> Result<Self> {
         let base = Url::parse(base).map_err(|_| Failure::invalid("Invalid Garmin base URL."))?;
         let valid_host = match base.host() {
             Some(url::Host::Ipv4(addr)) => addr.is_loopback(),
@@ -57,6 +59,7 @@ impl Garmin {
             key,
             http,
             token: Mutex::new(None),
+            cache: Arc::new(cache),
         })
     }
 
@@ -157,12 +160,42 @@ impl Garmin {
         Ok(response)
     }
 
+    fn cache_key(&self, path: &str, query: &[(&str, String)], extension: &str) -> String {
+        let url = self.url(path, query);
+        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, self.key.as_bytes());
+        let hash = ring::hmac::sign(&key, url.as_str().as_bytes());
+        format!("{}.{}", URL_SAFE_NO_PAD.encode(hash), extension)
+    }
+
+    pub async fn cached(&self, key: &str, limit: usize) -> Option<Vec<u8>> {
+        let (cache, key) = (self.cache.clone(), key.to_owned());
+        tokio::task::spawn_blocking(move || cache.get(&key, limit))
+            .await
+            .ok()
+            .flatten()
+    }
+
+    pub async fn save(&self, key: String, bytes: Vec<u8>, includes_today: bool) {
+        let cache = self.cache.clone();
+        let _ = tokio::task::spawn_blocking(move || cache.put(&key, &bytes, includes_today)).await;
+    }
+
     pub async fn json(
         &self,
         path: &str,
         query: &[(&str, String)],
-        _includes_today: bool,
+        includes_today: bool,
     ) -> Component<Value> {
+        let key = self.cache_key(path, query, "json");
+        if let Some(bytes) = self.cached(&key, JSON_LIMIT).await
+            && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
+        {
+            return if present(&value) {
+                Ok(value)
+            } else {
+                Err(Missing::Empty)
+            };
+        }
         let response = self.get(path, query, "application/json").await?;
         let bytes = body(response, JSON_LIMIT, "response_too_large")
             .await
@@ -176,6 +209,7 @@ impl Garmin {
                 "Garmin returned invalid JSON. Retry the request.",
             ))
         })?;
+        self.save(key, bytes, includes_today).await;
         if !present(&value) {
             return Err(Missing::Empty);
         }
