@@ -305,6 +305,22 @@ class GarminOffline(unittest.TestCase):
                 data = call(rpc,"garmin_reference",section="fitness_age",date=day)["data"]
                 self.assertEqual(data,{"section":"fitness_age","date":day,"fitnessAgeYears":35,"chronologicalAgeYears":39})
 
+    def test_reference_accepts_single_fitness_age_record_from_garmin(self):
+        day = "2026-11-30"
+        def fitness_age(query):
+            self.assertEqual(query["fullHistoryScan"], ["false"])
+            return 200, {"fitnessAge":35.5,"chronologicalAge":39,
+                         "lastUpdated":"2026-11-29T18:00:00Z",
+                         "components":{"bmi":{"value":23}}}
+        with mock(responses={f"/fitnessage-service/fitnessage/v2/{day}":fitness_age}) as (url,_):
+            with stdio(url) as rpc:
+                args = {"section":"fitness_age","date":day,"fullHistoryScan":False}
+                summary = call(rpc,"garmin_reference",**args)
+                self.assertEqual(summary, {"status":"ok","data":{
+                    "section":"fitness_age","date":day,"fitnessAgeYears":35.5,"chronologicalAgeYears":39}})
+                full = call(rpc,"garmin_reference",**args,detail="full")
+                self.assertEqual(full["data"]["components"], {"bmi":{"value":23}})
+
     def test_nutrition_compares_each_nutrient_only_when_a_positive_goal_and_intake_are_supplied(self):
         day1, day2 = "2026-11-29", "2026-11-30"
         def meal_day(query):

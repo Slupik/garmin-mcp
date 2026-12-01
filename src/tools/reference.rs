@@ -72,7 +72,12 @@ impl Tools {
                     query.push(("fullHistoryScan", value.to_string()));
                 }
                 let path = format!("/fitnessage-service/fitnessage/v2/{date}");
-                let records = empty_rows(self.garmin.json(&path, &query, request.hot()).await);
+                let response = self.garmin.json(&path, &query, request.hot()).await;
+                // Garmin can return one record directly, despite the documented array.
+                let records = empty_rows(response.map(|value| match value {
+                    Value::Object(_) => Value::Array(vec![value]),
+                    _ => value,
+                }));
                 let payload = records.and_then(|rows| {
                     let row = rows
                         .iter()
