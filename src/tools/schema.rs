@@ -1,6 +1,9 @@
 use super::{date_schema, fields, trends::METRICS};
 use serde_json::{Value, json};
 
+const GARMIN_SWAGGER: &str =
+    "https://developer.garmin.com/gc-developer-program/personal/swagger-docs/";
+
 pub fn output(name: &str) -> Value {
     json!({
         "type":"object", "required":["status"], "additionalProperties":false,
@@ -50,7 +53,8 @@ fn data_fields(name: &str) -> Value {
             json!({"date":date_schema(),"hrvStatus":string(),"sleep":object(fields(&[
                 numeric_fields(&["durationSec","score","deepSec","lightSec","remSec","awakeSec","unmeasurableSec","napDurationSec"]),
                 json!({"start":instant(),"end":instant(),"startLocal":string(),"endLocal":string(),
-                       "naps":list(raw("DailyNapDTO")),"sleepNeed":raw("SleepNeedDTO"),"nextSleepNeed":raw("SleepNeedDTO"),
+                       "naps":list(raw("DailyNapDTO", "Nap timing and feedback. napTimeSec is in seconds.")),
+                       "sleepNeed":sleep_need(),"nextSleepNeed":sleep_need(),
                        "feedback":string(),"insight":string(),"personalizedInsight":string()})
             ]))}),
             numeric_fields(&[
@@ -82,7 +86,8 @@ fn data_fields(name: &str) -> Value {
         }
         "garmin_wellness_detail" => json!({
             "dataset":{"enum":super::wellness::DATASETS},"range":range(),
-            "records":list(raw("the selected wellness dataset")),
+            "records":list(raw("wellness dataset record",
+                "Fields depend on dataset. Heart rate uses bpm, HRV uses milliseconds, SpO₂ uses percent, hydration uses mL, and weight uses kg. SpO₂ sample rows use the matching descriptor list to identify columns.")),
             "columns":{"type":"array","items":string()},
             "samples":list(json!({"type":"array","minItems":2,"maxItems":2,"prefixItems":[instant(),integer()]})),
             "abnormalSamples":list(json!({"type":"array","minItems":2,"prefixItems":[instant(),integer()]}))
@@ -94,7 +99,8 @@ fn data_fields(name: &str) -> Value {
                 "goalDays":{"type":"object","additionalProperties":comparison("atOrAbove")},
                 "foodEntries":list(object(json!({"date":date_schema(),"id":id(),"mealId":id(),"foodId":id(),
                     "name":string(),"brand":string(),"meal":string(),"servings":number(),"loggedAt":instant(),
-                    "nutrientsPerServing":raw("NutritionContentDTO")
+                    "nutrientsPerServing":raw("NutritionContentDTO",
+                        "Per-serving calories are in kcal. Macros and fibre use grams, sodium uses milligrams, and vitamin units vary by nutrient.")
                 })))
             })
         }
@@ -103,7 +109,8 @@ fn data_fields(name: &str) -> Value {
             activity()["properties"].clone(),
             json!({"workouts":list(object(json!({"name":string(),"steps":list(object(json!({
                 "index":integer(),"name":string(),"type":string(),"exercise":string(),"durationSec":number(),
-                "details":raw("WorkoutStepDTO")
+                "details":raw("WorkoutStepDTO",
+                    "Interpret durationValue with durationType: seconds for TIME, metres for DISTANCE, repetitions for REPS. Target values depend on targetType.")
             })))})))}),
         ]),
         "garmin_strength_sets" => json!({"activityId":id(),
@@ -125,8 +132,10 @@ fn data_fields(name: &str) -> Value {
             ]))),
             "activityTypes":list(object(json!({"key":string(),"parent":string()}))),
             "fitnessAgeYears":number(),"chronologicalAgeYears":number(),"achievableFitnessAgeYears":number(),
-            "previousFitnessAgeYears":number(),"invalidReason":string(),"components":raw("FitnessAgeComponent"),
-            "summary":raw("MenstrualCycleSummaryDTO"),"dayView":raw("DetailedMenstrualCycleDayDTO")
+            "previousFitnessAgeYears":number(),"invalidReason":string(),
+            "components":raw("FitnessAgeComponent records", "Current and target values by Fitness Age factor. The unit depends on the factor."),
+            "summary":raw("MenstrualCycleSummaryDTO", "Current phase, cycle dates and predictions."),
+            "dayView":raw("DetailedMenstrualCycleDayDTO", "Daily log, cycle summary and pregnancy weight goals when present.")
         }),
         _ => unreachable!("catalog output schema"),
     }
@@ -135,7 +144,8 @@ fn data_fields(name: &str) -> Value {
 fn activity() -> Value {
     object(fields(&[
         json!({"activityId":id(),"name":string(),"type":string(),"startLocal":string(),"start":instant(),
-            "details":raw("SummarizedActivityDTO or ActivitySummaryDTO")}),
+            "details":raw("SummarizedActivityDTO or ActivitySummaryDTO",
+                "Distance and elevation are in metres, duration in seconds, speed in m/s, and heart rate in bpm. ActivitySummaryDTO groups these metrics under summaryDTO.")}),
         numeric_fields(&[
             "distanceM",
             "durationSec",
@@ -243,8 +253,18 @@ fn range() -> Value {
     json!({"type":"object","required":["startDate","endDate"],"properties":super::range_fields()})
 }
 
-fn raw(garmin_type: &str) -> Value {
-    json!({"type":"object","description":format!("Garmin {garmin_type} record. Raw fields keep Garmin units as documented in api/openapi.json.")})
+fn sleep_need() -> Value {
+    raw(
+        "SleepNeedDTO",
+        "baseline and actual are the baseline and recommended sleep need. Adjustment fields contain Garmin codes.",
+    )
+}
+
+fn raw(garmin_type: &str, description: &str) -> Value {
+    described(
+        json!({"type":"object"}),
+        format!("Garmin {garmin_type}. {description} Garmin field reference {GARMIN_SWAGGER}"),
+    )
 }
 
 fn id() -> Value {

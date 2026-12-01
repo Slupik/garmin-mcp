@@ -433,6 +433,22 @@ class GarminOffline(unittest.TestCase):
                 self.assertNotIn("stats",second["data"])
                 self.assertEqual(second["data"]["series"][0]["metric"],"resting_hr")
 
+    def test_raw_record_schema_explains_units_and_links_to_public_reference(self):
+        with stdio("http://127.0.0.1:1") as rpc:
+            catalog = {tool["name"]:tool for tool in rpc("tools/list")["tools"]}
+        self.assertFalse("api/openapi.json" in json.dumps(catalog),"Catalog refers to a local repository file")
+
+        def fields(tool):
+            return catalog[tool]["outputSchema"]["properties"]["data"]["properties"]
+
+        activity = fields("garmin_activities")["activities"]["items"]["properties"]["details"]
+        wellness = fields("garmin_wellness_detail")["records"]["items"]
+        nutrition = fields("garmin_nutrition")["foodEntries"]["items"]["properties"]["nutrientsPerServing"]
+        for schema, unit in [(activity,"seconds"),(wellness,"percent"),(nutrition,"kcal")]:
+            with self.subTest(unit=unit):
+                self.assertIn(unit,schema["description"])
+                self.assertIn("https://developer.garmin.com/",schema["description"])
+
     def test_trend_catalog_describes_units_for_summaries_and_daily_series(self):
         with stdio("http://127.0.0.1:1") as rpc:
             catalog = {tool["name"]:tool for tool in rpc("tools/list")["tools"]}
