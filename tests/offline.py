@@ -15,7 +15,7 @@ import unittest
 import warnings
 from unittest.mock import patch
 from urllib.parse import urlsplit, parse_qs
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from synthetic_fit import START, EPOCH, archive, strength_activity
 
@@ -458,6 +458,29 @@ class GarminOffline(unittest.TestCase):
             with stdio(url) as rpc:
                 self.assertEqual(call(rpc,"garmin_trends",**args),
                                  {"code":"rate_limited","message":"Garmin rate limited this request. Wait and retry.","retryAfterSeconds":9})
+
+    def test_body_battery_trend_uses_latest_value_only_on_completed_days(self):
+        today = datetime.now(timezone.utc).date()
+        start, previous, missing, end = [
+            str(today - timedelta(days=offset)) for offset in (3, 2, 1, 0)
+        ]
+        daily = [
+            {"calendarDate":start,"bodyBattery":{"endOfDayValue":15,"latestValue":38}},
+            {"calendarDate":previous,"bodyBattery":{"latestValue":25}},
+            {"calendarDate":missing,"bodyBattery":{"latestValue":-1}},
+            {"calendarDate":end,"bodyBattery":{"latestValue":40}},
+        ]
+        with mock(responses={"/usersummary-service/v2/dailysummaries":(200,{"data":daily})}) as (url,_):
+            with stdio(url,GARMIN_TIMEZONE="UTC") as rpc:
+                result = call(rpc,"garmin_trends",startDate=start,endDate=end,
+                              metrics=["body_battery_end"],detail="full")
+                self.assertEqual(result["status"],"ok")
+                self.assertTrue(result["data"]["includesInProgressDay"])
+                self.assertEqual(result["data"]["stats"]["body_battery_end"],{"coverageDays":2,"avg":20})
+                self.assertEqual(result["data"]["series"],[
+                    {"metric":"body_battery_end","date":start,"value":15},
+                    {"metric":"body_battery_end","date":previous,"value":25},
+                ])
 
     def test_day_keeps_zero_metrics_and_counts_both_activity_sources(self):
         day = "2026-11-30"

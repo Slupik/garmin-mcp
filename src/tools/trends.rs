@@ -132,7 +132,7 @@ impl Tools {
                     }
                 },
                 _ => {
-                    let series = series_for(metric, &source.records, request.dates);
+                    let series = series_for(metric, &source.records, request);
                     let stats = summarize(metric, &series, &source.records, request);
                     if request.full {
                         append_points(&mut full_series, metric, None, &series);
@@ -336,12 +336,22 @@ fn record_date(row: &Value, key: &str, dates: Dates) -> Option<NaiveDate> {
         .filter(|date| dates.contains(*date))
 }
 
-fn daily_point(row: &Value, metric: &str) -> Option<f64> {
+fn daily_point(row: &Value, metric: &str, completed: bool) -> Option<f64> {
     if metric == "intensity_minutes" {
         return Some(
             nonnegative(&row["intensityMinutes"]["moderate"])?
                 + 2.0 * nonnegative(&row["intensityMinutes"]["vigorous"])?,
         );
+    }
+    if metric == "body_battery_end" {
+        let battery = &row["bodyBattery"];
+        return nonnegative(&battery["endOfDayValue"]).or_else(|| {
+            if completed {
+                nonnegative(&battery["latestValue"])
+            } else {
+                None
+            }
+        });
     }
     let raw = match metric {
         "steps" => &row["totalSteps"],
@@ -349,7 +359,6 @@ fn daily_point(row: &Value, metric: &str) -> Option<f64> {
         "calories_burned" => &row["calories"]["burnedTotal"],
         "active_calories" => &row["calories"]["burnedActive"],
         "stress" => &row["stress"]["avgLevel"],
-        "body_battery_end" => &row["bodyBattery"]["endOfDayValue"],
         "resting_hr" => &row["heartRate"]["restingValue"],
         "sleep_duration" => &row["sleepTimeSeconds"],
         "sleep_score" => score(row)?,
@@ -366,7 +375,7 @@ fn daily_point(row: &Value, metric: &str) -> Option<f64> {
     })
 }
 
-fn series_for(metric: &str, rows: &[Value], dates: Dates) -> Series {
+fn series_for(metric: &str, rows: &[Value], request: &Request<'_>) -> Series {
     let date_key = if metric == "weight" {
         "summaryDate"
     } else {
@@ -374,10 +383,9 @@ fn series_for(metric: &str, rows: &[Value], dates: Dates) -> Series {
     };
     rows.iter()
         .filter_map(|row| {
-            Some((
-                record_date(row, date_key, dates)?,
-                daily_point(row, metric)?,
-            ))
+            let date = record_date(row, date_key, request.dates)?;
+            let value = daily_point(row, metric, date < request.anchor_today)?;
+            Some((date, value))
         })
         .collect()
 }

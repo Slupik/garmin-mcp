@@ -162,6 +162,8 @@ fn metric_stats(metric: &str) -> Value {
             "matchedActivities":integer()})
         }
         "stress" => json!({"avg":number(),"highestDay":point()}),
+        "body_battery_end" => json!({"avg":{"type":"number","description":
+            "Mean end-of-day Body Battery. For completed days without an end-of-day value, uses Garmin's latest reading for that day."}}),
         "resting_hr" | "overnight_hrv" => json!({"median":number(),"latest":point()}),
         "weight" => comparison_fields(),
         "vo2max" => {

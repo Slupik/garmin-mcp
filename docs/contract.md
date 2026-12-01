@@ -35,7 +35,7 @@ Arguments are optional unless marked **required**. Each description says when to
 | `activity_duration` | Sum of available timer times for matching activities, seconds | `total`, `activitiesWithValue`, `matchedActivities` |
 | `activity_distance` | Sum of available distances for matching activities, metres | `total`, `activitiesWithValue`, `matchedActivities` |
 | `stress` | Garmin's daily average stress score | `avg`, `highestDay` (highest daily average, most recent date on a tie) |
-| `body_battery_end` | Garmin's end-of-day Body Battery, points | `avg` |
+| `body_battery_end` | Garmin's end-of-day Body Battery, points. For a completed day without this field, use Garmin's latest reading for that day. | `avg` |
 | `resting_hr` | Garmin's daily resting heart rate, bpm | `median`, `latest` |
 | `sleep_duration` | Seconds asleep in the main sleep session | `avg` |
 | `sleep_score` | Garmin's overall score for the main sleep session, points | `avg` |
