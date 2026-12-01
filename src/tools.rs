@@ -2,13 +2,14 @@ mod activity;
 mod daily;
 mod nutrition;
 mod paging;
+mod reference;
 mod trends;
 mod wellness;
 
 use self::paging::Request;
 use crate::{
     garmin::Garmin,
-    result::{Component, Failure, Missing, Result, finish, normalize},
+    result::{Component, Failure, Missing, Result, finish},
 };
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
@@ -86,10 +87,20 @@ static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         definition(
             "garmin_reference",
-            "Look up account settings.",
-            json!({
-                "section":{"type":"string","enum":["profile"]}
-            }),
+            "Look up account settings, heart rate zones, Fitness Age, cycle data, or valid activity type keys.",
+            fields(&[
+                date_field(),
+                list_fields(),
+                json!({
+                  "section":{"enum":reference::SECTIONS},
+                  "generateDefaults":{"type":"boolean","description":"Heart rate zones only."},
+                  "fullHistoryScan":{"type":"boolean","description":"Fitness Age only."},
+                  "todayDate":date_schema(),
+                  "reducedResponse":{"type":"boolean","description":"Full cycle day view only."},
+                  "includeBabyMovement":{"type":"boolean","default":false,"description":"Opt in to baby movement in the full cycle day view."},
+                  "includeAnalysis":{"type":"boolean","description":"Full cycle day view only."}
+                }),
+            ]),
             &["section"],
         ),
         definition(
@@ -159,17 +170,7 @@ impl Tools {
             );
         let request = Request::new(self, name, arguments, samples)?;
         match name {
-            "garmin_reference" => {
-                let profile = self
-                    .garmin
-                    .json("/userprofile-service/userprofile/settings", &[], false)
-                    .await;
-                single(
-                    "profile",
-                    profile
-                        .map(|profile| json!({"section":"profile","profile":normalize(profile)})),
-                )
-            }
+            "garmin_reference" => self.reference(&request).await,
             "garmin_nutrition" => self.nutrition(&request).await,
             "garmin_wellness_detail" => self.wellness(&request).await,
             "garmin_trends" => self.trends(&request).await,

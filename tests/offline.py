@@ -93,6 +93,40 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_reference_fetches_cycle_only_when_selected_and_omits_baby_movement_by_default(self):
+        day = "2026-11-30"
+        dayview = f"/periodichealth-service/menstrualcycle/dayview/{day}"
+        summary = f"/periodichealth-service/menstrualcycle/summary/{day}"
+        def full_view(query):
+            self.assertEqual(query["skipbm"],["true"])
+            self.assertEqual(query["todayDate"],["2026-12-01"])
+            self.assertEqual(query["includeAnalysis"],["true"])
+            return 200, {"dayLog":{"mood":"content"}}
+        with mock(responses={PROFILE:(200,{"measurementSystem":"metric"}),
+                             summary:(200,{"dayInCycle":3}),dayview:full_view}) as (url, requests):
+            with stdio(url) as rpc:
+                self.assertEqual(call(rpc,"garmin_reference",section="profile")["status"],"ok")
+                self.assertEqual(requests[summary],0)
+                data = call(rpc,"garmin_reference",section="menstrual_cycle",date=day,detail="full",
+                            todayDate="2026-12-01",includeAnalysis=True)["data"]
+                self.assertEqual(data["summary"]["dayInCycle"],3)
+                self.assertEqual(data["dayView"]["dayLog"]["mood"],"content")
+
+    def test_reference_pages_activity_type_keys_and_reports_fitness_age(self):
+        day = "2026-11-30"
+        with mock(responses={"/activity-service/activity/activityTypes/simple":(200,[
+                {"key":"running"},{"key":"trail_running","parent":"running"}]),
+                f"/fitnessage-service/fitnessage/v2/{day}":(200,[
+                    {"fitnessAge":35,"chronologicalAge":39,"components":{"weight":{"value":75}}}])}) as (url,_):
+            with stdio(url) as rpc:
+                args = {"section":"activity_types","pageSize":1}
+                first = call(rpc,"garmin_reference",**args)
+                self.assertEqual(first["data"]["activityTypes"],[{"key":"running"}])
+                second = call(rpc,"garmin_reference",cursor=first["nextCursor"],**args)
+                self.assertEqual(second["data"]["activityTypes"],[{"key":"trail_running","parent":"running"}])
+                data = call(rpc,"garmin_reference",section="fitness_age",date=day)["data"]
+                self.assertEqual(data,{"section":"fitness_age","date":day,"fitnessAgeYears":35,"chronologicalAgeYears":39})
+
     def test_nutrition_compares_each_nutrient_only_when_a_positive_goal_and_intake_are_supplied(self):
         day1, day2 = "2026-11-29", "2026-11-30"
         def meal_day(query):

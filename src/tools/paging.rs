@@ -43,12 +43,14 @@ struct Token {
     signature: String,
     offset: usize,
     dates: Dates,
+    anchor_today: NaiveDate,
 }
 
 pub struct Request<'a> {
     pub args: Value,
     pub dates: Dates,
     pub today: NaiveDate,
+    pub anchor_today: NaiveDate,
     pub full: bool,
     pub offset: usize,
     pub size: usize,
@@ -77,20 +79,21 @@ impl<'a> Request<'a> {
             json!([name, args]).to_string().as_bytes(),
         ));
         let today = tools.today();
-        let (dates, offset) = if let Some(cursor) = cursor {
+        let (dates, offset, anchor_today) = if let Some(cursor) = cursor {
             let token = decode(&tools.cursor_key, cursor.as_str().unwrap_or_default())?;
             if token.signature != signature || token.version != 1 {
                 return Err(invalid_cursor());
             }
-            (token.dates, token.offset)
+            (token.dates, token.offset, token.anchor_today)
         } else {
-            (resolve_dates(name, &args, today)?, 0)
+            (resolve_dates(name, &args, today)?, 0, today)
         };
         let full = args["detail"] == "full";
         Ok(Self {
             args,
             dates,
             today,
+            anchor_today,
             offset,
             size,
             full,
@@ -109,6 +112,7 @@ impl<'a> Request<'a> {
             signature: self.signature.clone(),
             offset,
             dates: self.dates,
+            anchor_today: self.anchor_today,
         };
         let mut bytes = serde_json::to_vec(&token).expect("serializable cursor");
         bytes.extend_from_slice(hmac::sign(self.key, &bytes).as_ref());
