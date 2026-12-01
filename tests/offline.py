@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import socket
+import http.client
 import threading
 import tempfile
 import time
@@ -89,6 +91,57 @@ def stdio(url, **env):
             raise RuntimeError("stdio service failed")
 
 
+
+@contextmanager
+def http_service(url, **settings):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1",0))
+        port = sock.getsockname()[1]
+    env = {**os.environ,"GARMIN_PERSONAL_API_KEY":"test-personal-key",
+           "GARMIN_PERSONAL_API_BASE_URL":url,**settings}
+    with subprocess.Popen([BINARY,"--http",f"127.0.0.1:{port}"],env=env) as process:
+        try:
+            for _ in range(250):
+                try:
+                    with socket.create_connection(("127.0.0.1",port),timeout=.1):
+                        break
+                except OSError:
+                    if process.poll() is not None:
+                        raise RuntimeError("HTTP service exited during startup")
+                    time.sleep(.02)
+            else:
+                raise RuntimeError("HTTP service did not listen")
+            yield port
+        finally:
+            process.terminate()
+            process.wait(timeout=10)
+
+
+def http_rpc(port, method, params=None, *, version="2026-07-28", headers=None, verb="POST", notification=False):
+    params = dict(params or {})
+    request_headers = {"Content-Type":"application/json","Accept":"application/json, text/event-stream"}
+    if version:
+        request_headers["MCP-Protocol-Version"] = version
+    if version and not version.startswith("2025"):
+        params["_meta"] = {"io.modelcontextprotocol/protocolVersion":version,
+                           "io.modelcontextprotocol/clientInfo":{"name":"offline-test","version":"1"},
+                           "io.modelcontextprotocol/clientCapabilities":{}}
+        request_headers["Mcp-Method"] = method
+        if method == "tools/call":
+            request_headers["Mcp-Name"] = params["name"]
+    request_headers.update(headers or {})
+    rpc = {"jsonrpc":"2.0","method":method,"params":params}
+    if not notification:
+        rpc["id"] = 1
+    conn = http.client.HTTPConnection("127.0.0.1",port,timeout=60)
+    try:
+        conn.request(verb,"/mcp",json.dumps(rpc),request_headers)
+        response = conn.getresponse()
+        body = response.read()
+        return response.status, response.headers, json.loads(body) if response.headers.get_content_type()=="application/json" else None
+    finally:
+        conn.close()
+
 def call(rpc, name, **args):
     result = rpc("tools/call", {"name": name, "arguments": args})
     assert result["structuredContent"] == json.loads(result["content"][0]["text"])
@@ -96,6 +149,42 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_stateless_http_discovery_catalog_negotiation_and_tool_call(self):
+        names = {"garmin_day","garmin_recovery","garmin_trends","garmin_wellness_detail","garmin_nutrition",
+                 "garmin_activities","garmin_activity","garmin_strength_sets","garmin_reference"}
+        with mock(responses={PROFILE:(200,{"measurementSystem":"metric"})}) as (url,_):
+            with http_service(url) as port:
+                status, headers, body = http_rpc(port,"server/discover")
+                self.assertEqual(status,200)
+                self.assertEqual(body["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],"garmin-mcp")
+                self.assertNotIn("Mcp-Session-Id",headers)
+                _,_,body = http_rpc(port,"tools/list")
+                self.assertEqual(body["result"]["resultType"],"complete")
+                self.assertEqual({tool["name"] for tool in body["result"]["tools"]},names)
+                for tool in body["result"]["tools"]:
+                    self.assertTrue(tool["annotations"]["readOnlyHint"])
+                    self.assertIn("inputSchema",tool)
+                    self.assertIn("outputSchema",tool)
+                params = {"name":"garmin_reference","arguments":{"section":"profile"}}
+                status,_,body = http_rpc(port,"tools/call",params,
+                                          headers={"Mcp-Name":"=?base64?Z2FybWluX3JlZmVyZW5jZQ==?="})
+                self.assertEqual(status,200)
+                self.assertEqual(body["result"]["resultType"],"complete")
+                self.assertEqual(body["result"]["structuredContent"]["status"],"ok")
+                status,_,body = http_rpc(port,"tools/call",params,headers={"Mcp-Name":"garmin_day"})
+                self.assertEqual((status,body["error"]["code"]),(400,-32020))
+                status,_,body = http_rpc(port,"tools/list",version="2099-01-01")
+                self.assertEqual((status,body["error"]["code"]),(400,-32022))
+                self.assertIn("2026-07-28",body["error"]["data"]["supported"])
+                self.assertEqual(http_rpc(port,"tools/list",headers={"Origin":"https://untrusted.example"},verb="GET")[0],403)
+                self.assertEqual(http_rpc(port,"tools/list",verb="GET")[0],405)
+                status,_,body = http_rpc(port,"initialize",{"protocolVersion":"2025-11-25"},version=None)
+                self.assertEqual((status,body["result"]["protocolVersion"]),(200,"2025-11-25"))
+                self.assertEqual(http_rpc(port,"notifications/initialized",version="2025-11-25",notification=True)[0],202)
+                status,_,body = http_rpc(port,"tools/call",params,version="2025-11-25")
+                self.assertEqual(status,200)
+                self.assertNotIn("resultType",body["result"])
+
     def test_strength_uses_fit_precision_half_open_hr_intervals_and_shared_cache(self):
         id = "9007199254740993"
         endpoint = f"/download-service/files/activity/{id}"
