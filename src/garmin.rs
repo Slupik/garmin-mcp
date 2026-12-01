@@ -147,13 +147,7 @@ impl Garmin {
                 .await
                 .map_err(Missing::Error)?;
         }
-        check_status(
-            &response,
-            false,
-            path.starts_with("/activity-service/activity/")
-                || path.starts_with("/download-service/files/activity/"),
-        )
-        .map_err(Missing::Error)?;
+        check_status(&response, false, is_activity_resource(path)).map_err(Missing::Error)?;
         if response.status() == StatusCode::NO_CONTENT {
             return Err(Missing::Upstream204);
         }
@@ -238,6 +232,16 @@ pub async fn body(mut response: Response, limit: usize, code: &'static str) -> R
         bytes.extend_from_slice(&chunk);
     }
     Ok(bytes)
+}
+
+fn is_activity_resource(path: &str) -> bool {
+    [
+        "/activity-service/activity/",
+        "/download-service/files/activity/",
+    ]
+    .into_iter()
+    .filter_map(|prefix| path.strip_prefix(prefix))
+    .any(|tail| tail.as_bytes().first().is_some_and(u8::is_ascii_digit))
 }
 
 fn key_invalid() -> Failure {

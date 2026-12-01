@@ -268,7 +268,7 @@ impl Tools {
 pub fn activity_id(args: &Value) -> Result<String> {
     args["activityId"]
         .as_str()
-        .and_then(|id| id.parse::<u64>().ok())
+        .and_then(|id| id.parse::<i64>().ok())
         .filter(|id| *id > 0)
         .map(|id| id.to_string())
         .ok_or_else(|| Failure::invalid("activityId must be a positive decimal integer string."))

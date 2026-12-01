@@ -170,6 +170,7 @@ class GarminOffline(unittest.TestCase):
                 self.assertEqual(body["result"]["resultType"],"complete")
                 self.assertEqual({tool["name"] for tool in body["result"]["tools"]},names)
                 for tool in body["result"]["tools"]:
+                    self.assertTrue(tool["outputSchema"]["properties"]["data"]["properties"])
                     self.assertTrue(tool["annotations"]["readOnlyHint"])
                     self.assertIn("inputSchema",tool)
                     self.assertIn("outputSchema",tool)
@@ -334,13 +335,14 @@ class GarminOffline(unittest.TestCase):
 
     def test_full_wellness_weight_keeps_every_weigh_in_and_body_composition(self):
         day = "2026-11-30"
-        samples = [{"calendarDate":day,"weight":81.5,"bodyFat":17.5},
+        samples = [{"calendarDate":day,"weight":81.5,"bodyFat":17.5,"timestampGMT":1795993200000},
                    {"calendarDate":day,"weight":80,"bodyFat":0}]
         with mock(responses={f"/weight-service/weight/all/{day}/{day}":(200,samples)}) as (url,_):
             with stdio(url) as rpc:
                 args = {"dataset":"weight","date":day,"detail":"full","pageSize":1}
                 first = call(rpc,"garmin_wellness_detail",**args)
                 self.assertEqual(first["data"]["records"][0]["weight"],81.5)
+                self.assertEqual(first["data"]["records"][0]["timestampGMT"],"2026-11-29T23:00:00Z")
                 second = call(rpc,"garmin_wellness_detail",cursor=first["nextCursor"],**args)
                 self.assertEqual(second["data"]["records"][0]["bodyFat"],0)
                 self.assertNotIn("nextCursor",second)
@@ -460,6 +462,26 @@ class GarminOffline(unittest.TestCase):
                 self.assertNotIn("nextCursor", second)
                 args["filters"]["search"] = "run"
                 self.assertEqual(call(rpc, "garmin_activities", cursor=first["nextCursor"], **args)["code"], "invalid_cursor")
+
+    def test_activity_search_honors_the_payload_limit_at_record_boundaries(self):
+        path = "/activitylist-service/activities/search/activities"
+        activities = [{"activityId":1,"activityName":"a","description":"x"*8_500},
+                      {"activityId":2,"activityName":"b","description":"y"*8_500},
+                      {"activityId":3,"activityName":"c","description":"z"*17_000}]
+        def search(query):
+            start, limit = int(query["start"][0]), int(query["limit"][0])
+            return 200, activities[start:start+limit]
+        with mock(responses={path:search}) as (url,_):
+            with stdio(url) as rpc:
+                args = {"detail":"full"}
+                first = call(rpc,"garmin_activities",**args)
+                self.assertEqual(len(first["data"]["activities"]),1)
+                self.assertLessEqual(len(json.dumps(first["data"],separators=(",",":"))),16*1024)
+                second = call(rpc,"garmin_activities",cursor=first["nextCursor"],**args)
+                self.assertEqual(second["data"]["activities"][0]["activityId"],"2")
+                failure = call(rpc,"garmin_activities",cursor=second["nextCursor"],**args)
+                self.assertEqual(failure["code"],"response_too_large")
+                self.assertIn("summary",failure["message"])
 
     def test_workout_steps_are_paged_at_step_boundaries(self):
         path = "/activity-service/activity/9007199254740993/workouts"

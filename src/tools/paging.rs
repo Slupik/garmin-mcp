@@ -1,7 +1,7 @@
 use super::Tools;
 use crate::result::{Failure, Missing, Result, finish};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{Days, NaiveDate};
+use chrono::{Datelike, Days, NaiveDate};
 use ring::{digest, hmac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -60,6 +60,7 @@ pub struct Request<'a> {
 
 impl<'a> Request<'a> {
     pub fn new(tools: &'a Tools, name: &str, mut args: Value, samples: bool) -> Result<Self> {
+        normalize_integers(&mut args);
         let fields = args
             .as_object_mut()
             .ok_or_else(|| Failure::invalid("Arguments must be an object."))?;
@@ -180,6 +181,22 @@ impl<'a> Request<'a> {
     }
 }
 
+fn normalize_integers(value: &mut Value) {
+    match value {
+        Value::Array(values) => values.iter_mut().for_each(normalize_integers),
+        Value::Object(fields) => fields.values_mut().for_each(normalize_integers),
+        Value::Number(number) if number.is_f64() => {
+            if let Some(integer) = number
+                .as_f64()
+                .filter(|value| value.fract() == 0.0 && value.abs() < (1u64 << 53) as f64)
+            {
+                *number = (integer as i64).into();
+            }
+        }
+        _ => {}
+    }
+}
+
 pub fn invalid_cursor() -> Failure {
     Failure::new(
         "invalid_cursor",
@@ -223,7 +240,10 @@ fn resolve_dates(name: &str, args: &Value, today: NaiveDate) -> Result<Dates> {
         "garmin_trends" => {
             let last = end.unwrap_or_else(|| today - Days::new(1));
             let first = start
-                .or_else(|| last.checked_sub_days(Days::new(29)))
+                .or_else(|| {
+                    last.checked_sub_days(Days::new(29))
+                        .filter(|date| date.year() > 0)
+                })
                 .ok_or_else(|| {
                     Failure::invalid("Trend start date is outside the supported calendar.")
                 })?;

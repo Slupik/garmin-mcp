@@ -112,26 +112,59 @@ fn normalize_fields(value: &mut Value) {
             fields.retain(|_, value| !value.is_null());
             for (key, value) in fields {
                 let lower = key.to_ascii_lowercase();
-                if (key == "id"
+                if (lower == "id"
                     || key.ends_with("Id")
                     || key.ends_with("ID")
-                    || lower.ends_with("profilepk")
-                    || lower.ends_with("typepk"))
-                    && value.is_number()
+                    || lower.ends_with("pk"))
+                    && (value.is_i64() || value.is_u64())
                 {
                     *value = Value::String(value.to_string());
-                } else if (lower.ends_with("gmt") || lower.contains("timestampgmt"))
-                    && let Some(raw) = value.as_str()
-                    && let Some(time) = utc_timestamp(raw)
-                {
-                    *value = json!(time);
-                } else {
-                    normalize_fields(value);
+                    continue;
                 }
+
+                let is_utc = lower.ends_with("gmt")
+                    || lower.ends_with("utc")
+                    || lower.contains("timestampgmt")
+                    || matches!(lower.as_str(), "timecreated" | "logtimestamp");
+                if is_utc {
+                    if let Some(time) = utc_value(value) {
+                        *value = json!(time);
+                        continue;
+                    }
+                    if let Some(date) = value.get_mut("date")
+                        && let Some(time) = utc_value(date)
+                    {
+                        *date = json!(time);
+                    }
+                } else if lower.ends_with("local")
+                    && let Some(raw) = value.as_str()
+                {
+                    let normalized = raw.replace(' ', "T");
+                    if chrono::NaiveDateTime::parse_from_str(&normalized, "%Y-%m-%dT%H:%M:%S%.f")
+                        .is_ok()
+                    {
+                        *value = json!(normalized);
+                    }
+                }
+                normalize_fields(value);
             }
         }
         _ => {}
     }
+}
+
+fn utc_value(value: &Value) -> Option<String> {
+    if let Some(raw) = value.as_str() {
+        return utc_timestamp(raw);
+    }
+    let milliseconds = value.as_i64().or_else(|| {
+        value
+            .as_f64()
+            .filter(|v| v.fract() == 0.0 && v.abs() < (1u64 << 53) as f64)
+            .map(|milliseconds| milliseconds as i64)
+    })?;
+    chrono::DateTime::from_timestamp_millis(milliseconds)
+        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
 }
 
 pub fn utc_timestamp(raw: &str) -> Option<String> {

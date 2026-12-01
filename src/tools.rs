@@ -3,6 +3,7 @@ mod daily;
 mod nutrition;
 mod paging;
 mod reference;
+mod schema;
 mod strength;
 pub use strength::FitLimits;
 mod trends;
@@ -59,7 +60,9 @@ static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
                 range_fields(),
                 date_field(),
                 detail_field(),
-                paging_fields(10, 500),
+                json!({"pageSize":{"type":"integer","minimum":1,"maximum":500,"description":
+                    "Lists default to 10 and allow up to 50. Full Body Battery, heart-rate, SpO₂ and HRV samples default to 100 and allow up to 500."},
+                    "cursor":paging_fields(10,500)["cursor"]}),
                 json!({
                   "dataset":{"enum":wellness::DATASETS},
                   "chunks":{"type":"integer","minimum":1,"maximum":2147483647,"description":"Number of intervals per day for body_battery only."}
@@ -166,6 +169,9 @@ impl Tools {
                 Failure::invalid("Unknown Garmin tool. Use tools/list for the catalog.")
             })?;
         if let Err(error) = definition.validator.validate(&arguments) {
+            if error.instance_path().to_string() == "/cursor" {
+                return Err(paging::invalid_cursor());
+            }
             return Err(Failure::invalid(format!(
                 "Arguments do not match {} inputSchema at '{}'.",
                 name,
@@ -267,15 +273,7 @@ fn definition(name: &str, description: &str, properties: Value, required: &[&str
         "name": name, "description": description,
         "annotations":{"readOnlyHint":true, "destructiveHint":false, "openWorldHint":true},
         "inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false},
-        "outputSchema":{"type":"object","required":["status"],"properties":{
-            "status":{"enum":["ok","partial","no_data"]},
-            "data":{"type":"object"},
-            "missing":{"type":"array","items":{"type":"object","required":["component","reason"],"properties":{
-                "component":{"type":"string"},"reason":{"enum":["upstream_204","empty","error"]},
-                "code":{"type":"string"},"message":{"type":"string"},"retryAfterSeconds":{"type":"integer"}
-            }}},
-            "nextCursor":{"type":"string"}
-        }}
+        "outputSchema":schema::output(name)
     });
     let validator =
         jsonschema::validator_for(&value["inputSchema"]).expect("valid tool input schema");
