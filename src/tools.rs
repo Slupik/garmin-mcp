@@ -1,5 +1,6 @@
 mod activity;
 mod daily;
+mod nutrition;
 mod paging;
 mod trends;
 mod wellness;
@@ -28,6 +29,19 @@ struct Definition {
 
 static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
     vec![
+        definition(
+            "garmin_nutrition",
+            "Compare logged intake with Garmin goals or inspect meals and food entries. Per-serving nutrients use Garmin's documented units.",
+            fields(&[
+                range_fields(),
+                date_field(),
+                list_fields(),
+                json!({
+                  "mealId":{"type":"string","pattern":"^[0-9]{1,19}$","description":"Exact Garmin meal ID. Supply a single day."}
+                }),
+            ]),
+            &[],
+        ),
         definition(
             "garmin_wellness_detail",
             "Inspect an individual wellness dataset, individual weigh-ins, or all-day samples. Detailed all-day heart-rate samples are [RFC 3339 time, bpm]. Raw weight uses the documented Garmin units (kg for weigh-ins and grams for goals).",
@@ -156,6 +170,7 @@ impl Tools {
                         .map(|profile| json!({"section":"profile","profile":normalize(profile)})),
                 )
             }
+            "garmin_nutrition" => self.nutrition(&request).await,
             "garmin_wellness_detail" => self.wellness(&request).await,
             "garmin_trends" => self.trends(&request).await,
             "garmin_day" => self.day(&request).await,

@@ -93,6 +93,41 @@ def call(rpc, name, **args):
 
 
 class GarminOffline(unittest.TestCase):
+    def test_nutrition_compares_each_nutrient_only_when_a_positive_goal_and_intake_are_supplied(self):
+        day1, day2 = "2026-11-29", "2026-11-30"
+        def meal_day(query):
+            self.assertEqual(query["mealId"], ["9007199254740993"])
+            return 200, {"dailyNutritionContent":{"calories":2999},"mealDetails":[
+                         {"meal":{"mealId":9007199254740993,"mealName":"Lunch"},
+                          "mealNutritionContent":{"calories":700},"mealNutritionGoals":{"calories":800},
+                          "loggedFoods":[{"id":9007199254740994,"servingQty":1.5,
+                                          "foodMetaData":{"foodName":"Rice"},
+                                          "nutritionContent":{"calories":200,"protein":3,"sodium":10}},
+                                         {"id":9007199254740995,"foodMetaData":{"foodName":"Tea"}}]}]}
+        def first_day(query):
+            if "mealId" in query:
+                return meal_day(query)
+            return 200, {"dailyNutritionContent":{"calories":2000,"protein":0,"carbs":300},
+                         "dailyNutritionGoals":{"calories":2000,"protein":100,"carbs":0}}
+        paths = {f"/nutrition-service/food/logs/{day1}":first_day,
+                 f"/nutrition-service/food/logs/{day2}":(200,{
+                     "dailyNutritionContent":{"calories":1900,"fat":80},
+                     "dailyNutritionGoals":{"calories":2000,"protein":110,"fat":80}})}
+        with mock(responses=paths) as (url,_):
+            with stdio(url) as rpc:
+                total = call(rpc,"garmin_nutrition",startDate=day1,endDate=day2)["data"]
+                self.assertEqual(total["goalDays"],{"kcal":{"atOrAbove":1,"compared":2},
+                                 "proteinG":{"atOrAbove":0,"compared":1},"fatG":{"atOrAbove":1,"compared":1}})
+                args = {"date":day1,"mealId":"9007199254740993","detail":"full","pageSize":1}
+                first = call(rpc,"garmin_nutrition",**args)
+                self.assertEqual(first["data"]["days"][0]["intake"],{"kcal":700})
+                self.assertEqual(first["data"]["days"][0]["goals"],{"kcal":800})
+                self.assertEqual(first["data"]["foodEntries"][0]["id"],"9007199254740994")
+                self.assertEqual(first["data"]["foodEntries"][0]["servings"],1.5)
+                second = call(rpc,"garmin_nutrition",cursor=first["nextCursor"],**args)
+                self.assertNotIn("days",second["data"])
+                self.assertEqual(second["data"]["foodEntries"][0]["name"],"Tea")
+
     def test_wellness_pages_all_day_hr_at_record_boundaries_and_retains_zero(self):
         day = "2026-11-30"
         hr = {"calendarDate":{"localDate":day},"heartRateValues":[[1795993200000,58],[1795993320000,0],[1795993440000,None]]}
