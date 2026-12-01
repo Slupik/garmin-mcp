@@ -161,7 +161,11 @@ impl Garmin {
         format!("{}.{}", URL_SAFE_NO_PAD.encode(hash), extension)
     }
 
-    pub async fn cached(&self, key: &str, limit: usize) -> Option<Vec<u8>> {
+    pub fn cache_handle(&self) -> Arc<Cache> {
+        self.cache.clone()
+    }
+
+    async fn cached(&self, key: &str, limit: usize) -> Option<Vec<u8>> {
         let (cache, key) = (self.cache.clone(), key.to_owned());
         tokio::task::spawn_blocking(move || cache.get(&key, limit))
             .await
@@ -169,7 +173,7 @@ impl Garmin {
             .flatten()
     }
 
-    pub async fn save(&self, key: String, bytes: Vec<u8>, includes_today: bool) {
+    async fn save(&self, key: String, bytes: Vec<u8>, includes_today: bool) {
         let cache = self.cache.clone();
         let _ = tokio::task::spawn_blocking(move || cache.put(&key, &bytes, includes_today)).await;
     }

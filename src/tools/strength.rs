@@ -14,7 +14,8 @@ use std::{
     io::{Cursor, Read},
     sync::Arc,
 };
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::Semaphore;
+use zip::unstable::read::ZipIterable;
 
 const FIT_EPOCH: i64 = 631_065_600;
 const MAX_HR_SAMPLES: usize = 1_000_000;
@@ -59,19 +60,22 @@ impl Tools {
                 .await
                 .expect("parse semaphore is never closed"),
         );
-        let session = if let Some(bytes) = self
-            .garmin
-            .cached(&cache_key, reader.limits.extracted)
+        let cache = self.garmin.cache_handle();
+        let limit = reader.limits.extracted;
+        let cached = {
+            let (permit, cache, key) = (permit.clone(), cache.clone(), cache_key.clone());
+            tokio::task::spawn_blocking(move || {
+                // A cancelled tool call must not release the permit while its FIT is in use.
+                let _permit = permit;
+                cache
+                    .get(&key, limit)
+                    .and_then(|fit| Session::parse(&fit).ok())
+            })
             .await
-        {
-            decode(permit.clone(), bytes, None)
-                .await
-                .ok()
-                .map(|(_, session)| session)
-        } else {
-            None
+            .ok()
+            .flatten()
         };
-        let session = if let Some(session) = session {
+        let session = if let Some(session) = cached {
             session
         } else {
             let response = match self
@@ -83,10 +87,16 @@ impl Tools {
                 Err(reason) => return finish(None, vec![("strength_sets", reason)], None),
             };
             let zipped = body(response, reader.limits.zip, "fit_too_large").await?;
-            let (bytes, session) =
-                decode(permit.clone(), zipped, Some(reader.limits.extracted)).await?;
-            self.garmin.save(cache_key, bytes, false).await;
-            session
+            let blocking_permit = permit.clone();
+            tokio::task::spawn_blocking(move || {
+                let _permit = blocking_permit;
+                let fit = extract(zipped, limit)?;
+                let session = Session::parse(&fit)?;
+                cache.put(&cache_key, &fit, false);
+                Ok(session)
+            })
+            .await
+            .map_err(|_| unreadable())??
         };
         if session.sets.is_empty() {
             return finish(None, vec![("strength_sets", Missing::Empty)], None);
@@ -108,53 +118,38 @@ impl Tools {
     }
 }
 
-async fn decode(
-    permit: Arc<OwnedSemaphorePermit>,
-    bytes: Vec<u8>,
-    zipped: Option<usize>,
-) -> Result<(Vec<u8>, Session)> {
-    tokio::task::spawn_blocking(move || {
-        // Retain the permit until the blocking work ends, even if its HTTP client disconnects.
-        let _permit = permit;
-        let bytes = if let Some(limit) = zipped {
-            extract(bytes, limit)?
-        } else {
-            bytes
-        };
-        let session = Session::parse(&bytes)?;
-        Ok((bytes, session))
-    })
-    .await
-    .map_err(|_| unreadable())?
-}
-
 fn extract(bytes: Vec<u8>, limit: usize) -> Result<Vec<u8>> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| unreadable())?;
+    let source = Cursor::new(bytes.as_slice());
+    let mut archive = ZipIterable::try_new(source.clone(), Default::default())
+        .map_err(|_| unreadable())?
+        .enforce_header_consistency(true);
     if archive.len() > MAX_ARCHIVE_ENTRIES {
         return Err(too_large());
     }
     let mut found = None;
-    for index in 0..archive.len() {
-        let entry = archive.by_index_raw(index).map_err(|_| unreadable())?;
+    for entry in archive.files().map_err(|_| unreadable())? {
+        let entry = entry.map_err(|_| unreadable())?;
         let is_fit = entry.is_file()
             && entry.enclosed_name().is_some_and(|path| {
                 path.extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("fit"))
             });
-        if is_fit && found.replace(index).is_some() {
+        if is_fit && found.replace(entry).is_some() {
             return Err(unreadable());
         }
     }
-    let mut file = archive
-        .by_index(found.ok_or_else(unreadable)?)
-        .map_err(|_| unreadable())?;
-    let size = usize::try_from(file.size()).map_err(|_| too_large())?;
+    let entry = found.ok_or_else(unreadable)?;
+    let size = usize::try_from(entry.size()).map_err(|_| too_large())?;
     if size > limit {
         return Err(too_large());
     }
+    let mut reader = source;
+    let mut file = entry
+        .with_reader(&mut reader, Default::default())
+        .map_err(|_| unreadable())?;
     let mut data = Vec::with_capacity(size);
     (&mut file)
-        .take(limit as u64 + 1)
+        .take(size as u64 + 1)
         .read_to_end(&mut data)
         .map_err(|_| unreadable())?;
     if data.len() > limit {
@@ -543,4 +538,5 @@ fn exercise(category: ExerciseCategory, subtype: u16) -> Option<String> {
     field_type
         .is_named_variant(subtype)
         .then(|| get_field_variant_as_string(field_type, subtype))
+        .filter(|name| name != "unknown")
 }

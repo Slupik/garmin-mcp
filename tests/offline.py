@@ -12,6 +12,7 @@ import threading
 import tempfile
 import time
 import unittest
+import warnings
 from unittest.mock import patch
 from urllib.parse import urlsplit, parse_qs
 from datetime import datetime, timezone
@@ -230,6 +231,28 @@ class GarminOffline(unittest.TestCase):
                 [entry] = list(Path(scoped).glob("*.fit"))
                 self.assertEqual(entry.read_bytes(),fit)
                 self.assertFalse(list(Path(scoped).glob("*.zip")))
+
+    def test_fit_and_json_share_the_same_cache_byte_limit(self):
+        fit = strength_activity()
+        profile = {"measurementSystem":"x"*100}
+        hard = len(fit)+len(json.dumps(profile).encode())
+        endpoint = "/download-service/files/activity/81"
+        with mock(responses={PROFILE:(200,profile),endpoint:(200,archive(fit))}) as (url, requests):
+            with stdio(url,GARMIN_CACHE_MAX_BYTES=str(hard),GARMIN_CACHE_TARGET_BYTES=str(hard-1)) as rpc:
+                self.assertEqual(call(rpc,"garmin_reference",section="profile")["status"],"ok")
+                self.assertEqual(call(rpc,"garmin_strength_sets",activityId="81")["status"],"ok")
+                self.assertFalse(list(Path(os.environ["GARMIN_CACHE_DIR"]).glob("*.json")))
+                self.assertEqual(call(rpc,"garmin_reference",section="profile")["status"],"ok")
+            self.assertEqual(requests[PROFILE],2)
+
+    def test_strength_rejects_an_archive_with_duplicate_fit_entries(self):
+        fit = strength_activity()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", UserWarning)
+            duplicate = archive(fit,extras=[("123456_ACTIVITY.FIT",fit)])
+        with mock(responses={"/download-service/files/activity/45":(200,duplicate)}) as (url,_):
+            with stdio(url) as rpc:
+                self.assertEqual(call(rpc,"garmin_strength_sets",activityId="45")["code"],"fit_unreadable")
 
     def test_strength_limits_zip_and_fit_and_keeps_corrupt_fit_out_of_cache(self):
         id = "42"
