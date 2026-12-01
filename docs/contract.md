@@ -1,6 +1,6 @@
 # Garmin MCP contract
 
-Proposed for approval. Repository and MCP server name `garmin-mcp-rs`.
+Proposed for approval. Repository `Slupik/garmin-mcp`. MCP server name `garmin-mcp`.
 
 ## Tools
 
