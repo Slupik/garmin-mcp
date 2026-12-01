@@ -50,7 +50,10 @@ fn data_fields(name: &str) -> Value {
             ]),
         ]),
         "garmin_recovery" => fields(&[
-            json!({"date":date_schema(),"hrvStatus":string(),"sleep":object(fields(&[
+            json!({"date":date_schema(),"hrvStatus":string(),
+                "overnightSpO2Pct":described(number(),
+                    "Garmin's average SpO₂ during the main sleep session, in percent. Missing values are reported as component spo2. For Pulse Ox readings use garmin_wellness_detail with dataset spo2."),
+                "sleep":object(fields(&[
                 numeric_fields(&["durationSec","score","deepSec","lightSec","remSec","awakeSec","unmeasurableSec","napDurationSec"]),
                 json!({"start":instant(),"end":instant(),"startLocal":string(),"endLocal":string(),
                        "naps":list(raw("DailyNapDTO", "Nap timing and feedback. napTimeSec is in seconds.")),
@@ -60,7 +63,6 @@ fn data_fields(name: &str) -> Value {
             numeric_fields(&[
                 "overnightHrvMs",
                 "restingHrBpm",
-                "overnightSpO2Pct",
                 "bodyBatteryCharged",
                 "bodyBatteryDuringSleep",
                 "bodyBatteryAtWake",

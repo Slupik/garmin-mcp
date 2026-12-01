@@ -1,7 +1,9 @@
 use super::{
     Request, Tools,
     activity::search_query,
-    daily::{DAILY_SUMMARIES, SLEEP_SUMMARIES, multisport_child, nonnegative, score},
+    daily::{
+        DAILY_SUMMARIES, SLEEP_SUMMARIES, multisport_child, nonnegative, overnight_spo2, score,
+    },
     paging::{Dates, parse_date},
     rows,
 };
@@ -365,14 +367,13 @@ fn daily_point(row: &Value, metric: &str, completed: bool) -> Option<f64> {
         "sleep_duration" => &row["sleepTimeSeconds"],
         "sleep_score" => score(row)?,
         "overnight_hrv" => &row["lastNightAvg"],
-        "sleep_spo2" => &row["averageSpO2Value"],
+        "sleep_spo2" => return overnight_spo2(row),
         "sleep_respiration" => &row["averageRespirationValue"],
         "weight" => &row["latestWeight"]["weight"],
         _ => return None,
     };
     nonnegative(raw).filter(|value| match metric {
         "resting_hr" | "weight" => *value > 0.0,
-        "sleep_spo2" => (0.0..=100.0).contains(value),
         _ => true,
     })
 }

@@ -96,10 +96,19 @@ impl Tools {
             self.daily_summary(date, hot),
         );
         let mut result = Daily::new(date);
+        let spo2 = match &sleep {
+            Ok(row) => overnight_spo2(row)
+                .map(|value| json!({"overnightSpO2Pct":value}))
+                .ok_or(Missing::Empty),
+            Err(reason) => Err(reason.clone()),
+        };
         result.add(
             "sleep",
-            sleep.and_then(|row| available(recovery_sleep(row, request.full))),
+            sleep
+                .and_then(|row| available(recovery_sleep(row, request.full)))
+                .map(|sleep| json!({"sleep":sleep})),
         );
+        result.add("spo2", spo2);
         result.add(
             "hrv",
             hrv.and_then(|row| {
@@ -226,6 +235,10 @@ pub fn score(row: &Value) -> Option<&Value> {
         .filter(|value| nonnegative(value).is_some())
 }
 
+pub fn overnight_spo2(row: &Value) -> Option<f64> {
+    nonnegative(&row["averageSpO2Value"]).filter(|value| *value <= 100.0)
+}
+
 fn recovery_sleep(row: Value, full: bool) -> Value {
     let mut sleep = take_fields(
         &row,
@@ -276,14 +289,7 @@ fn recovery_sleep(row: Value, full: bool) -> Value {
             .unwrap()
             .extend(normalize(extras).as_object().unwrap().clone());
     }
-    let mut result = json!({});
-    if present(&sleep) {
-        result["sleep"] = sleep;
-    }
-    if let Some(spo2) = nonnegative(&row["averageSpO2Value"]).filter(|value| *value <= 100.0) {
-        result["overnightSpO2Pct"] = json!(spo2);
-    }
-    result
+    sleep
 }
 
 pub fn available(value: Value) -> Component<Value> {

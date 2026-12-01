@@ -593,6 +593,35 @@ class GarminOffline(unittest.TestCase):
                 self.assertEqual(result["data"]["restingHrBpm"],52)
                 self.assertEqual(result["data"]["overnightSpO2Pct"],96)
 
+    def test_recovery_reports_nighttime_oxygen_saturation_independently_of_sleep(self):
+        examples = [
+            ("2026-11-25", (200, {"sleepTimeSeconds":26520,"averageSpO2Value":None}), {"spo2":"empty"}),
+            ("2026-11-26", (200, {"sleepTimeSeconds":26520,"averageSpO2Value":101}), {"spo2":"empty"}),
+            ("2026-11-27", (204, None), {"sleep":"upstream_204","spo2":"upstream_204"}),
+            ("2026-11-28", (503, None), {"sleep":"error","spo2":"error"}),
+            ("2026-11-29", (200, {"averageSpO2Value":96}), {"sleep":"empty"}),
+        ]
+        sleep_by_day = {day:reply for day,reply,_ in examples}
+        paths = {
+            "/sleep-service/sleep/dailySleep":lambda query:sleep_by_day[query["date"][0]],
+            "/usersummary-service/usersummary/daily":(200,{"restingHeartRate":52}),
+            **{f"/hrv-service/hrv/{day}":(200,{"lastNightAvg":40}) for day in sleep_by_day},
+        }
+        with mock(responses=paths) as (url,_):
+            with stdio(url) as rpc:
+                for day, (_, sleep), missing in examples:
+                    with self.subTest(day=day):
+                        result = call(rpc,"garmin_recovery",date=day)
+                        self.assertEqual(result["status"],"partial")
+                        self.assertEqual({item["component"]:item["reason"] for item in result["missing"]}, missing)
+                        self.assertEqual(result["data"]["restingHrBpm"],52)
+                        if "spo2" in missing:
+                            self.assertNotIn("overnightSpO2Pct",result["data"])
+                        else:
+                            self.assertEqual(result["data"]["overnightSpO2Pct"],96)
+                        if sleep and "sleepTimeSeconds" in sleep:
+                            self.assertEqual(result["data"]["sleep"]["durationSec"],26520)
+
     def test_activity_search_pages_with_exact_ids_and_repeated_filters(self):
         path = "/activitylist-service/activities/search/activities"
         def search(query):
