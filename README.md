@@ -69,3 +69,7 @@ docker run --rm --pull=never --platform linux/amd64 --network=none \
   --workdir /work --env GARMIN_TEST_BINARY=/work/dist/garmin-mcp \
   python:3.13-slim python3 -B tests/memory_linux.py --run /fixtures/fit.zip
 ~~~
+
+## Deploy to production
+
+Copy `deploy.example.sh` to `deploy.sh`, which git ignores, and put your own deploy steps in it.
