@@ -1,0 +1,94 @@
+mod garmin;
+mod mcp;
+mod result;
+mod tools;
+
+use std::{net::SocketAddr, sync::Arc};
+
+const API: &str = "https://personal.connectapi.garmin.com";
+
+#[tokio::main(worker_threads = 2)]
+async fn main() {
+    if let Err(message) = run().await {
+        eprintln!("garmin-mcp: {message}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> std::result::Result<(), String> {
+    let mut args = std::env::args().skip(1);
+    let mut address = None::<SocketAddr>;
+    let mut allowed_hosts = Vec::new();
+    let mut env_file = None;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--stdio" => {
+                address = None;
+            }
+            "--http" => {
+                address = Some(
+                    args.next()
+                        .ok_or("--http requires a loopback socket address")?
+                        .parse()
+                        .map_err(|_| "Invalid --http socket address")?,
+                )
+            }
+            "--allowed-host" => {
+                allowed_hosts.push(args.next().ok_or("--allowed-host requires a hostname")?)
+            }
+            "--env-file" => env_file = Some(args.next().ok_or("--env-file requires a path")?),
+            "--version" | "-V" => {
+                println!("garmin-mcp {}", env!("CARGO_PKG_VERSION"));
+                return Ok(());
+            }
+            "--help" | "-h" => {
+                println!(
+                    "garmin-mcp [--stdio | --http 127.0.0.1:PORT] [--env-file PATH] [--allowed-host HOST]"
+                );
+                return Ok(());
+            }
+            _ => return Err(format!("Unknown option {flag}")),
+        }
+    }
+    let mut settings = std::collections::BTreeMap::new();
+    if let Some(file) = env_file {
+        for entry in dotenvy::from_path_iter(file).map_err(|_| "Cannot read --env-file")? {
+            let (key, value) = entry.map_err(|_| "Invalid --env-file entry")?;
+            settings.insert(key, value);
+        }
+    }
+    let setting = |name| {
+        std::env::var(name)
+            .ok()
+            .or_else(|| settings.get(name).cloned())
+    };
+    let garmin = garmin::Garmin::new(
+        &setting("GARMIN_PERSONAL_API_BASE_URL").unwrap_or_else(|| API.into()),
+        setting("GARMIN_PERSONAL_API_KEY")
+            .unwrap_or_default()
+            .trim()
+            .into(),
+    )
+    .map_err(|error| error.message)?;
+    let server = Arc::new(mcp::Server {
+        tools: tools::Tools { garmin },
+        allowed_hosts,
+        requests: tokio::sync::Semaphore::new(4),
+    });
+    if let Some(address) = address {
+        if !address.ip().is_loopback() {
+            return Err("--http must bind to loopback".into());
+        }
+        let listener = tokio::net::TcpListener::bind(address)
+            .await
+            .map_err(|e| e.to_string())?;
+        axum::serve(listener, mcp::router(server))
+            .with_graceful_shutdown(async {
+                let _ = tokio::signal::ctrl_c().await;
+            })
+            .await
+            .map_err(|e| e.to_string())
+    } else {
+        mcp::stdio(server).await.map_err(|e| e.to_string())
+    }
+}

@@ -1,0 +1,120 @@
+import base64
+import collections
+from contextlib import contextmanager
+import http.server
+import json
+import os
+from pathlib import Path
+import subprocess
+import threading
+import time
+import unittest
+from urllib.parse import urlsplit, parse_qs
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = os.environ.get("GARMIN_TEST_BINARY", ROOT / "target/debug/garmin-mcp")
+TOKEN_PATH = "/personalapitoken-service/personal-api/personal-api-key/token"
+PROFILE = "/userprofile-service/userprofile/settings"
+
+
+def token():
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": int(time.time()) + 3600}).encode())
+    return b"eyJhbGciOiJIUzI1NiJ9." + payload.rstrip(b"=") + b".test"
+
+
+@contextmanager
+def mock(*, responses=None, exchange=200):
+    requests = collections.Counter()
+    responses = responses or {}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            requests[self.path] += 1
+            if self.path != TOKEN_PATH or self.headers.get("Authorization") != "ApiKey test-personal-key":
+                return self.reply(403)
+            self.reply(exchange, token())
+
+        def do_GET(self):
+            url = urlsplit(self.path)
+            requests[url.path] += 1
+            if self.headers.get("Authorization") != "Bearer " + token().decode():
+                # Allow a second to tick between issuing the JWT and this request.
+                if not self.headers.get("Authorization", "").startswith("Bearer eyJ"):
+                    return self.reply(401)
+            result = responses.get(url.path, (404, None))
+            if callable(result):
+                result = result(parse_qs(url.query))
+            self.reply(*result)
+
+        def reply(self, status, data=None, headers=None):
+            if not isinstance(data, bytes):
+                data = json.dumps(data).encode() if data is not None else b""
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            for key, value in (headers or {}).items():
+                self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(data)
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", requests
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+@contextmanager
+def stdio(url, **env):
+    with subprocess.Popen([BINARY], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                          env={**os.environ, "GARMIN_PERSONAL_API_KEY": "test-personal-key",
+                               "GARMIN_PERSONAL_API_BASE_URL": url, **env}) as process:
+        def rpc(method, params=None):
+            process.stdin.write(json.dumps({"id": 1, "jsonrpc": "2.0", "method": method,
+                                            "params": params or {}}) + "\n")
+            process.stdin.flush()
+            return json.loads(process.stdout.readline())["result"]
+        yield rpc
+        process.stdin.close()
+        if process.wait(timeout=10) != 0:
+            raise RuntimeError("stdio service failed")
+
+
+def call(rpc, name, **args):
+    result = rpc("tools/call", {"name": name, "arguments": args})
+    assert result["structuredContent"] == json.loads(result["content"][0]["text"])
+    return result["structuredContent"]
+
+
+class GarminOffline(unittest.TestCase):
+    def test_profile_keeps_exact_ids_and_reuses_the_exchanged_jwt(self):
+        with mock(responses={PROFILE: (200, {"userId": 9007199254740993, "measurementSystem": "metric"})}) as (url, requests):
+            with stdio(url) as rpc:
+                self.assertEqual(rpc("server/discover")["supportedVersions"], ["2026-07-28"])
+                for version in ("2025-11-25", "2025-06-18"):
+                    self.assertEqual(rpc("initialize", {"protocolVersion": version})["protocolVersion"], version)
+                for _ in range(2):
+                    payload = call(rpc, "garmin_reference", section="profile")
+                    self.assertEqual(payload["data"]["profile"]["userId"], "9007199254740993")
+            self.assertEqual(requests[TOKEN_PATH], 1)
+
+    def test_profile_204_is_explicit_and_key_rejection_is_actionable(self):
+        with mock(responses={PROFILE: (204, None)}) as (url, _):
+            with stdio(url) as rpc:
+                self.assertEqual(call(rpc, "garmin_reference", section="profile"),
+                                 {"status": "no_data", "missing": [{"component": "profile", "reason": "upstream_204"}]})
+        with mock(exchange=401) as (url, _):
+            with stdio(url) as rpc:
+                result = rpc("tools/call", {"name": "garmin_reference", "arguments": {"section": "profile"}})
+                self.assertTrue(result["isError"])
+                self.assertEqual(result["structuredContent"]["code"], "key_invalid")
+                self.assertIn("personalApiToken", result["structuredContent"]["message"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,147 @@
+use serde::Serialize;
+use serde_json::{Value, json};
+
+pub type Result<T> = std::result::Result<T, Failure>;
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Failure {
+    pub code: &'static str,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after_seconds: Option<u64>,
+}
+
+impl Failure {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            retry_after_seconds: None,
+        }
+    }
+
+    pub fn invalid(message: impl Into<String>) -> Self {
+        Self::new("invalid_argument", message)
+    }
+}
+
+#[derive(Clone)]
+pub enum Missing {
+    Empty,
+    Upstream204,
+    Error(Failure),
+}
+
+pub type Component<T> = std::result::Result<T, Missing>;
+
+pub fn present(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Array(values) => values.iter().any(present),
+        Value::Object(fields) => fields.values().any(present),
+        Value::String(value) => !value.is_empty(),
+        _ => true,
+    }
+}
+
+pub fn finish(
+    data: Option<Value>,
+    missing: Vec<(&str, Missing)>,
+    next: Option<String>,
+) -> Result<Value> {
+    if data.is_none() {
+        if let Some((_, Missing::Error(error))) = missing
+            .iter()
+            .find(|(_, value)| matches!(value, Missing::Error(_)))
+        {
+            return Err(error.clone());
+        }
+    }
+    let status = match (&data, missing.is_empty()) {
+        (None, _) => "no_data",
+        (Some(_), true) => "ok",
+        (Some(_), false) => "partial",
+    };
+    let mut result = json!({"status": status});
+    if let Some(data) = data {
+        if data.to_string().len() > 16 * 1024 {
+            return Err(Failure::new(
+                "response_too_large",
+                "Request summary detail or a smaller selection.",
+            ));
+        }
+        result["data"] = data;
+    }
+    if !missing.is_empty() {
+        result["missing"] = json!(
+            missing
+                .into_iter()
+                .map(|(component, missing)| match missing {
+                    Missing::Empty => json!({"component":component,"reason":"empty"}),
+                    Missing::Upstream204 => json!({"component":component,"reason":"upstream_204"}),
+                    Missing::Error(err) => {
+                        let mut value = json!(err);
+                        value["component"] = json!(component);
+                        value["reason"] = json!("error");
+                        value
+                    }
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+    if let Some(next) = next {
+        result["nextCursor"] = json!(next);
+    }
+    Ok(result)
+}
+
+pub fn normalize(mut value: Value) -> Value {
+    normalize_fields(&mut value);
+    value
+}
+
+fn normalize_fields(value: &mut Value) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                normalize_fields(item);
+            }
+        }
+        Value::Object(fields) => {
+            fields.retain(|_, value| !value.is_null());
+            for (key, value) in fields {
+                let lower = key.to_ascii_lowercase();
+                if (key == "id"
+                    || key.ends_with("Id")
+                    || key.ends_with("ID")
+                    || lower.ends_with("profilepk")
+                    || lower.ends_with("typepk"))
+                    && value.is_number()
+                {
+                    *value = Value::String(value.to_string());
+                } else if (lower.ends_with("gmt") || lower.contains("timestampgmt"))
+                    && let Some(raw) = value.as_str()
+                    && let Some(time) = utc_timestamp(raw)
+                {
+                    *value = json!(time);
+                } else {
+                    normalize_fields(value);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn utc_timestamp(raw: &str) -> Option<String> {
+    let time = chrono::DateTime::parse_from_rfc3339(raw)
+        .ok()
+        .map(|value| value.to_utc())
+        .or_else(|| {
+            chrono::NaiveDateTime::parse_from_str(&raw.replace(' ', "T"), "%Y-%m-%dT%H:%M:%S%.f")
+                .ok()
+                .map(|value| value.and_utc())
+        })?;
+    Some(time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+}
