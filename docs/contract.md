@@ -1,0 +1,121 @@
+# Garmin MCP contract
+
+Proposed for approval. Repository and MCP server name `garmin-mcp-rs`.
+
+## Tools
+
+Arguments are optional unless marked **required**. Each description says when to use the tool and is suitable for the tool catalog.
+
+| Tool | When to use it | Arguments | Result data |
+|---|---|---|---|
+| `garmin_day` | Get a quick picture of one day or check progress toward daily movement goals. | `date` | `date`, steps and goal, intensity minutes and goal, distance, calories burned, resting HR, stress, latest or end-of-day Body Battery, hydration and goal, plus recorded and wellness activity counts. |
+| `garmin_recovery` | Review last night's sleep and the Garmin measurements that give it context. | `date` defaults to today, `detail` | Sleep duration, score and stages, HRV and Garmin's HRV status, resting HR, overnight SpO₂ if available, and Body Battery context. `full` adds sleep timing, naps, sleep need and Garmin feedback. Use `garmin_wellness_detail` for readings. |
+| `garmin_trends` | Compare selected measurements over a week, month, or custom period. | `metrics` **required** (1–6), `startDate`, `endDate`, `sports` (Garmin FIT sport keys for VO₂ max), `detail`, paging | `range` and stats by metric. `full` adds ascending dated values. VO₂ max series stay separate by Garmin category, including `generic` where supplied. |
+| `garmin_wellness_detail` | Inspect an individual wellness dataset, individual weigh-ins, or all-day samples. | `dataset` **required**, `date` or `startDate` and `endDate`, `detail`, paging. `chunks` (positive integer) applies only to Body Battery reports. | `dataset`, `range`, and dated records with Garmin's documented details. `full` adds available samples or nested events. |
+| `garmin_nutrition` | Compare logged intake with Garmin goals or inspect meals and food entries. | `date` or `startDate` and `endDate`, `mealId` (decimal string, single day only), `detail`, paging | Daily calories and macros alongside Garmin targets, plus `goalDays` by nutrient for ranges. `full` adds paged food entries with meal, servings, and available nutrients. A meal filter returns a meal-scoped comparison where Garmin supplies meal totals and goals. |
+| `garmin_activities` | Find workouts by date, sport, text, distance, or any of Garmin's documented search filters. | `startDate`, `endDate`, `filters` (below), `detail`, paging | Matching activities in the requested order, with exact IDs, name, local start, type and key measures. `full` adds available search details, including Garmin's exercise-set summaries. |
+| `garmin_activity` | Inspect one activity or the structured workout followed during it. | `activityId` **required**, `view` = `overview` (default) or `workout`, `detail`, paging | `activityId` and activity metrics, or linked workout names and steps. For workout view, `full` adds step targets, durations, and repeat structure when available. |
+| `garmin_strength_sets` | Read the work and rest sets recorded by the watch, with HR per set. | `activityId` **required**, paging | `activityId`, session totals and ordered sets. Each set has an index, type, start, duration, available exercise category and name, reps, weight, and average and maximum HR when available. |
+| `garmin_reference` | Look up account settings, HR zones, Fitness Age, cycle data, or valid activity type keys. | `section` **required** = `profile`, `heart_rate_zones`, `fitness_age`, `menstrual_cycle`, or `activity_types`. `date` applies to Fitness Age and cycle data. `detail`, paging. Section options below. | `section` and the selected data. Profile settings and zone definitions are passed through as typed records. Activity types include parent/child keys and can be paged. `full` adds Fitness Age components or the cycle day view, depending on section. |
+
+- Trend metrics are `steps`, `hydration`, `stress`, `body_battery`, `resting_hr`, `spo2`, `sleep_duration`, `sleep_score`, `hrv`, `weight`, `vo2max`. Each numeric series reports sample count, average, minimum, maximum, first, last and change. First and last include dates. Steps and hydration also report totals and `goalDays: {met, compared}`. A day enters the denominator only when both a reading and a positive goal exist. Weight trends use the latest reading each day. Missing values are excluded from calculations. A change requires at least two observations.
+- Wellness datasets are `daily_summary` (Garmin single-day summary), `daily_summaries` (Garmin V2 range, including respiration and jet lag when present), `steps`, `stress`, `hydration`, `body_battery`, `heart_rate`, `spo2`, `wellness_activities`, `sleep`, `hrv`, `weight`, `weight_goals`. `heart_rate` with `detail: "full"` returns the all-day readings at Garmin's available resolution. Detailed `weight` returns every reading, with body composition when available. The sleep and HRV views use Garmin's detailed single-day operations for full single-day records and their summary operations for ranges.
+- Nutrition `goalDays` reports `{atOrAbove, compared}` for calories and each macro. A day enters the denominator only when Garmin supplies a logged total and a positive target for that nutrient.
+- Section options are `generateDefaults` for `heart_rate_zones`, `fullHistoryScan` for `fitness_age`, and `todayDate`, `reducedResponse`, `includeBabyMovement` and `includeAnalysis` for the full `menstrual_cycle` view. Baby-movement data is opt-in. Cycle data is fetched when the caller selects that section.
+
+### Activity filters
+
+The `filters` object accepts the Garmin query names below. `startDate` and `endDate` are top-level arguments. `pageSize` and `cursor` handle Garmin's `limit` and `start`.
+
+| Filters | Accepted values |
+|---|---|
+| `activityType`, `activitySubType`, `eventType`, `search`, `sortBy` | Strings. Type and subtype are Garmin keys from `garmin_reference`. Default sort is `startLocal`. |
+| `sortOrder`, `favorite`, `excludeChildren`, `decoDive` | `asc\|desc`, `-1\|0\|1`, boolean, boolean. Defaults are descending, any favorite status, and child activities excluded. Dives are unfiltered by decompression status by default. |
+| `minDistance`, `maxDistance`, `minElevation`, `maxElevation` | Inclusive integers in metres. Elevation refers to total gain. |
+| `minDuration`, `maxDuration`, `minElapsedDuration`, `maxElapsedDuration`, `minBottomTime`, `maxBottomTime` | Inclusive integers in seconds. |
+| `lowerMaxDepth`, `upperMaxDepth`, `minAvgPower` | Inclusive integers. Dive depth is in centimetres and power is in watts. |
+| `upperLatitude`, `lowerLatitude`, `leftLongitude`, `rightLongitude` | Decimal degrees. Supply all four to filter by a start-location bounding box. |
+| `excludedActivitySubType`, `requiredField` | String arrays, sent as repeated Garmin query parameters. |
+
+## Responses and limits
+
+- Dates use inclusive `YYYY-MM-DD` on Garmin's local calendar. To resolve omitted dates, use the configured server timezone (initial deployment `Europe/Warsaw`). Single-day tools default to today. Trends default to the last 30 completed days and accept up to 366 days. On trends, a start alone ends yesterday, and an end alone selects the 30 days ending on that date. Wellness and nutrition ranges require both bounds and accept up to 31 days per call. Activity search defaults to the latest page across history and accepts open date bounds.
+- Every successful tool result has `status: "ok" | "partial" | "no_data"` and optional `data`, `missing`, and `nextCursor`. An all-empty result is `no_data` and omits `data`. Garmin HTTP 204 always appears as `reason: "upstream_204"` for the affected component. An empty successful upstream response uses `empty`. When several components are requested and some are available, return `partial` with a `missing` entry for each unavailable component. Failed components use `reason: "error"` and include `code` and an actionable `message`. If nothing is available and any component failed, return a call failure. Missing values are omitted. Measured zero is retained.
+- IDs, including `activityId` and full-detail Garmin integer IDs, are decimal strings when numeric in Garmin. Timestamps are RFC 3339 when the source provides a UTC instant or offset. Garmin local-only timestamps use `startLocal` or another `Local`-suffixed field without inventing an offset. Normalized units appear in field names or the dataset schema. Raw fields keep Garmin units as documented in the tool schema.
+- `detail` accepts `summary` (default) or `full` on tools that declare it. Paginated tools take `pageSize` and `cursor`, with default/max of 10/50 on lists and 100/500 on samples. `nextCursor` is opaque, tied to the same query, and omitted on the last page. Summary statistics and totals cover the full requested selection and appear on the first page. Cursors carry the resolved dates so paging across midnight keeps the same window. Pages reflect Garmin data at retrieval time.
+- Aim for at most 2 KiB of compact JSON on default day, recovery, activity-search and trend calls. Bound each serialized data payload to 16 KiB, excluding the MCP envelope and any legacy text copy. Large collections, including nested samples, workout steps and food entries, end at record boundaries and return a cursor. An individually oversized record returns `response_too_large` with a smaller view to request when one exists.
+- Call failures use MCP `isError: true` and `{code, message, retryAfterSeconds?}`. Stable codes include `invalid_argument`, `invalid_cursor`, `key_invalid`, `auth_failed`, `access_denied`, `activity_not_found`, `rate_limited`, `upstream_unavailable`, `response_too_large`, `fit_too_large`, and `fit_unreadable`. A 400/401/403 in key exchange returns `key_invalid` with the Garmin key setup link. Rate limits include a retry delay when Garmin supplies one. [Garmin Personal API key settings](https://connect.garmin.com/app/settings/personalApiToken)
+
+## Strength semantics
+
+Sets are ordered as recorded in the FIT file. Use FIT `start_time` and `duration` for each set. Resolve the first category through Garmin's FIT profile and use the matching `category_subtype` name when available. If only the category is known, return only the category. A FIT unknown or invalid category yields neither field. Use the arithmetic mean and maximum of valid HR readings in the interval `[start, end)`. Omit HR for windows with no valid samples. Session totals include work and rest set counts, known work reps, maximum known work weight, and the sum of reps × weight over work sets where both are recorded. Compute totals from FIT precision before rounding. The original download is consumed in memory to produce this response. [Garmin FIT profile and protocol](https://developer.garmin.com/fit/protocol/)
+
+## Examples
+
+The examples show synthetic tool result bodies, before the MCP envelope.
+
+`garmin_day({"date":"2026-11-30"})`
+
+```json
+{"status":"ok","data":{"date":"2026-11-30","steps":8421,"stepsGoal":10000,"intensityMinutes":34,"intensityMinutesGoal":30,"distanceM":6200,"caloriesBurnedKcal":2350,"restingHrBpm":52,"stressAvg":24,"bodyBatteryEnd":35,"hydrationMl":1800,"hydrationGoalMl":2400,"recordedActivityCount":1,"wellnessActivityCount":2}}
+```
+
+`garmin_recovery({"date":"2026-11-30"})`
+
+```json
+{"status":"partial","data":{"date":"2026-11-30","sleep":{"durationSec":26520,"score":84,"deepSec":4800,"lightSec":15000,"remSec":6720},"restingHrBpm":52,"overnightSpO2Pct":96,"bodyBatteryCharged":54},"missing":[{"component":"hrv","reason":"upstream_204"}]}
+```
+
+`garmin_trends({"startDate":"2026-11-01","endDate":"2026-11-30","metrics":["vo2max"]})`
+
+```json
+{"status":"ok","data":{"range":{"startDate":"2026-11-01","endDate":"2026-11-30"},"stats":{"vo2max":{"generic":{"unit":"mL/kg/min","count":8,"avg":47.9,"min":47,"max":49,"first":{"date":"2026-11-02","value":47},"last":{"date":"2026-11-29","value":49},"change":2}}}}}
+```
+
+`garmin_wellness_detail({"date":"2026-11-30","dataset":"heart_rate","detail":"full","pageSize":2})`
+
+```json
+{"status":"ok","data":{"dataset":"heart_rate","range":{"startDate":"2026-11-30","endDate":"2026-11-30"},"columns":["time","bpm"],"samples":[["2026-11-29T23:00:00Z",58],["2026-11-29T23:02:00Z",57]]},"nextCursor":"example-hr-cursor"}
+```
+
+`garmin_nutrition({"date":"2026-11-30"})`
+
+```json
+{"status":"ok","data":{"days":[{"date":"2026-11-30","intake":{"kcal":2130,"proteinG":121,"carbsG":240,"fatG":76},"goals":{"kcal":2200,"proteinG":130,"carbsG":250,"fatG":80}}]}}
+```
+
+`garmin_activities({"filters":{"activityType":"strength_training"},"pageSize":1})`
+
+```json
+{"status":"ok","data":{"activities":[{"activityId":"9007199254740993","name":"Lower body","type":"strength_training","startLocal":"2026-11-28T17:10:00","durationSec":2410}]},"nextCursor":"example-activity-cursor"}
+```
+
+`garmin_activity({"activityId":"9007199254740993","view":"workout"})`
+
+```json
+{"status":"ok","data":{"activityId":"9007199254740993","workouts":[{"name":"Lower body A","steps":[{"index":1,"type":"work","exercise":"barbell_back_squat"},{"index":2,"type":"rest","durationSec":90}]}]}}
+```
+
+`garmin_strength_sets({"activityId":"9007199254740993","pageSize":2})`
+
+```json
+{"status":"ok","data":{"activityId":"9007199254740993","totals":{"workSets":13,"restSets":13,"reps":95,"maxWeightKg":80,"volumeKg":3450},"sets":[{"index":1,"type":"work","start":"2026-11-28T16:12:10Z","durationSec":31.4,"category":"squat","exercise":"barbell_back_squat","reps":8,"weightKg":60,"avgHrBpm":118,"maxHrBpm":131},{"index":2,"type":"rest","start":"2026-11-28T16:12:42Z","durationSec":88.6,"avgHrBpm":110,"maxHrBpm":125}]},"nextCursor":"example-set-cursor"}
+```
+
+`garmin_reference({"section":"fitness_age","date":"2026-11-30"})`
+
+```json
+{"status":"ok","data":{"section":"fitness_age","date":"2026-11-30","fitnessAgeYears":35,"chronologicalAgeYears":39}}
+```
+
+Garmin 204 on a standalone HRV query
+
+```json
+{"status":"no_data","missing":[{"component":"hrv","reason":"upstream_204"}]}
+```
+
+## API coverage and transport
+
+All 28 published Personal API GET operations are accounted for. The dedicated single-day and range summary, steps, hydration, stress, Body Battery, HR, SpO₂, wellness activity, sleep, HRV, weight and weight-goal operations are available through the wellness and trend tools. VO₂ max uses `/metrics-service/metrics/maxmet/daily/{startDate}/{endDate}`. Food logs, activity search, activity details, workouts, the activity type catalog, profiles, HR zones, Fitness Age and both cycle reads have explicit views. The original activity download feeds the strength-set tool. [Garmin Personal API Swagger](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/)
+
+Expose the same nine read-only tools over stateless Streamable HTTP at `/mcp` and stdio. The catalog advertises input and output schemas and `readOnlyHint: true` for every tool. Support `server/discover` with `2026-07-28` and the `initialize` handshake for `2025-11-25` and `2025-06-18`. Results use `structuredContent` with a compact JSON text representation for legacy clients. [MCP discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover), [MCP tools](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
