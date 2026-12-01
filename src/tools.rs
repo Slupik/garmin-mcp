@@ -79,8 +79,8 @@ static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
                 json!({
                   "metrics":{"type":"array","minItems":1,"maxItems":6,"uniqueItems":true,"items":{"enum":trends::METRICS}},
                   "sports":{"type":"array","minItems":1,"maxItems":30,"uniqueItems":true,"items":{"type":"string","pattern":"^[A-Za-z0-9_]{1,60}$"},"description":"Garmin FIT sport keys for VO₂ max only."},
-                  "activityType":{"type":"string","minLength":1,"maxLength":100},
-                  "activitySubType":{"type":"string","minLength":1,"maxLength":100}
+                  "activityType":{"type":"string","minLength":1,"maxLength":100,"description":activity::TYPE_FILTER_DESCRIPTION},
+                  "activitySubType":{"type":"string","minLength":1,"maxLength":100,"description":activity::SUBTYPE_FILTER_DESCRIPTION}
                 }),
             ]),
             &["metrics"],

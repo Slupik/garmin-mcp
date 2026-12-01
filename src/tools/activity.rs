@@ -5,13 +5,8 @@ use crate::result::{
 use serde_json::{Map, Value, json};
 
 pub const SEARCH: &str = "/activitylist-service/activities/search/activities";
-const FILTER_STRINGS: &[&str] = &[
-    "activityType",
-    "activitySubType",
-    "eventType",
-    "search",
-    "sortBy",
-];
+pub const TYPE_FILTER_DESCRIPTION: &str = "Garmin parent activity key, such as running or fitness_equipment. Use garmin_reference (activity_types) to look up keys.";
+pub const SUBTYPE_FILTER_DESCRIPTION: &str = "Garmin child activity key, such as strength_training. If activityType is also set, use the parent of this child.";
 const FILTER_BOOLEANS: &[&str] = &["excludeChildren", "decoDive"];
 const FILTER_METRES: &[&str] = &["minDistance", "maxDistance", "minElevation", "maxElevation"];
 const FILTER_SECONDS: &[&str] = &[
@@ -44,10 +39,16 @@ const METRICS: &[(&str, &str)] = &[
 
 pub fn filter_schema() -> Value {
     let mut fields = Map::new();
-    for key in FILTER_STRINGS {
+    for (key, description) in [
+        ("activityType", TYPE_FILTER_DESCRIPTION),
+        ("activitySubType", SUBTYPE_FILTER_DESCRIPTION),
+        ("eventType", "Garmin event type key."),
+        ("search", "Text to find in activities."),
+        ("sortBy", "Garmin field to sort by. Defaults to startLocal."),
+    ] {
         fields.insert(
-            (*key).into(),
-            json!({"type":"string","minLength":1,"maxLength":512}),
+            key.into(),
+            json!({"type":"string","minLength":1,"maxLength":512,"description":description}),
         );
     }
     for key in FILTER_BOOLEANS {
@@ -140,7 +141,18 @@ impl Tools {
     ) -> Component<Vec<Value>> {
         let mut page = query.to_vec();
         page.extend([("start", start.to_string()), ("limit", limit.to_string())]);
-        empty_rows(self.garmin.json(SEARCH, &page, hot).await)
+        let result = empty_rows(self.garmin.json(SEARCH, &page, hot).await);
+        result.map_err(|mut reason| {
+            if let Missing::Error(error) = &mut reason
+                && error.code == "invalid_argument"
+                && query.iter().any(|(key, _)| matches!(*key, "activityType" | "activitySubType"))
+            {
+                error.message.push_str(
+                    " Use a Garmin parent key for activityType and a child key for activitySubType. For example, use activitySubType=strength_training. Look up keys with garmin_reference (activity_types).",
+                );
+            }
+            reason
+        })
     }
 
     pub async fn activities(&self, request: &Request<'_>) -> Result<Value> {

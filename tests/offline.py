@@ -538,6 +538,29 @@ class GarminOffline(unittest.TestCase):
                 args["filters"]["search"] = "run"
                 self.assertEqual(call(rpc, "garmin_activities", cursor=first["nextCursor"], **args)["code"], "invalid_cursor")
 
+    def test_strength_filter_uses_child_key_and_explains_rejected_type(self):
+        path = "/activitylist-service/activities/search/activities"
+        def search(query):
+            if query.get("activityType") == ["strength_training"]:
+                return 400, {}
+            self.assertEqual(query.get("activitySubType"), ["strength_training"])
+            return 200, [{"activityId":1,"activityType":{"typeKey":"strength_training"},
+                          "startTimeLocal":"2026-11-30 17:00:00"}]
+        with mock(responses={path:search}) as (url,_):
+            with stdio(url) as rpc:
+                activities = call(rpc,"garmin_activities",filters={"activitySubType":"strength_training"})
+                self.assertEqual(activities["data"]["activities"][0]["type"], "strength_training")
+                args = {"metrics":["activity_count"],"startDate":"2026-11-30","endDate":"2026-11-30"}
+                trends = call(rpc,"garmin_trends",**args,activitySubType="strength_training")
+                self.assertEqual(trends["data"]["stats"]["activity_count"]["total"], 1)
+                for error in (
+                    call(rpc,"garmin_activities",filters={"activityType":"strength_training"}),
+                    call(rpc,"garmin_trends",**args,activityType="strength_training"),
+                ):
+                    self.assertEqual(error["code"], "invalid_argument")
+                    self.assertIn("parent", error["message"])
+                    self.assertIn("activitySubType", error["message"])
+
     def test_activity_search_honors_the_payload_limit_at_record_boundaries(self):
         path = "/activitylist-service/activities/search/activities"
         activities = [{"activityId":1,"activityName":"a","description":"x"*8_500},

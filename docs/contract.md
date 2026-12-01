@@ -56,7 +56,8 @@ The `filters` object accepts the Garmin query names below. `startDate` and `endD
 
 | Filters | Accepted values |
 |---|---|
-| `activityType`, `activitySubType`, `eventType`, `search`, `sortBy` | Strings. Type and subtype are Garmin keys from `garmin_reference`. Default sort is `startLocal`. |
+| `activityType`, `activitySubType` | Garmin activity keys from the `activity_types` section of `garmin_reference`. Use a parent key for `activityType` and a child key for `activitySubType`. If both are supplied, the child must belong to that parent. |
+| `eventType`, `search`, `sortBy` | Strings. Default sort is `startLocal`. |
 | `sortOrder`, `favorite`, `excludeChildren`, `decoDive` | `asc\|desc`, `-1\|0\|1`, boolean, boolean. Defaults are descending, any favorite status, and child activities excluded. Dives are unfiltered by decompression status by default. |
 | `minDistance`, `maxDistance`, `minElevation`, `maxElevation` | Inclusive integers in metres. Elevation refers to total gain. |
 | `minDuration`, `maxDuration`, `minElapsedDuration`, `maxElapsedDuration`, `minBottomTime`, `maxBottomTime` | Inclusive integers in seconds. |
@@ -117,7 +118,7 @@ The examples show synthetic tool result bodies, before the MCP envelope.
 {"status":"ok","data":{"days":[{"date":"2026-11-30","intake":{"kcal":2130,"proteinG":121,"carbsG":240,"fatG":76},"goals":{"kcal":2200,"proteinG":130,"carbsG":250,"fatG":80}}]}}
 ```
 
-`garmin_activities({"filters":{"activityType":"strength_training"},"pageSize":1})`
+`garmin_activities({"filters":{"activitySubType":"strength_training"},"pageSize":1})`
 
 ```json
 {"status":"ok","data":{"activities":[{"activityId":"9007199254740993","name":"Lower body","type":"strength_training","startLocal":"2026-11-28T17:10:00","durationSec":2410}]},"nextCursor":"example-activity-cursor"}
