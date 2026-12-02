@@ -149,3 +149,7 @@ docker run --rm --pull=never --platform linux/amd64 --network=none \
 ## Status
 
 A personal project, used daily by its author. It follows Garmin's published Personal API, which Garmin may change. Issues and pull requests are welcome; changes to the tool contract should update [docs/contract.md](docs/contract.md) and the offline tests.
+
+## License
+
+[MIT](LICENSE)
