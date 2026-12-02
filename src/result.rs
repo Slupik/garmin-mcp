@@ -156,14 +156,11 @@ fn normalize_fields(value: &mut Value) {
                         *date = json!(time);
                     }
                 } else if lower.ends_with("local")
-                    && let Some(raw) = value.as_str()
+                    && (value.is_string() || lower.contains("timestamp"))
+                    && let Some(time) = local_value(value)
                 {
-                    let normalized = raw.replace(' ', "T");
-                    if chrono::NaiveDateTime::parse_from_str(&normalized, "%Y-%m-%dT%H:%M:%S%.f")
-                        .is_ok()
-                    {
-                        *value = json!(normalized);
-                    }
+                    *value = json!(time);
+                    continue;
                 }
                 normalize_fields(value);
             }
@@ -172,18 +169,35 @@ fn normalize_fields(value: &mut Value) {
     }
 }
 
-fn utc_value(value: &Value) -> Option<String> {
+/// A Garmin UTC instant, given as text or as epoch milliseconds, in RFC 3339.
+pub fn utc_value(value: &Value) -> Option<String> {
     if let Some(raw) = value.as_str() {
         return utc_timestamp(raw);
     }
-    let milliseconds = value.as_i64().or_else(|| {
+    chrono::DateTime::from_timestamp_millis(milliseconds(value)?)
+        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+}
+
+/// A Garmin local wall-clock time, given as text or as epoch milliseconds of
+/// that wall-clock time, without an offset.
+pub fn local_value(value: &Value) -> Option<String> {
+    let time = match value.as_str() {
+        Some(raw) => {
+            chrono::NaiveDateTime::parse_from_str(&raw.replace(' ', "T"), "%Y-%m-%dT%H:%M:%S%.f")
+                .ok()?
+        }
+        None => chrono::DateTime::from_timestamp_millis(milliseconds(value)?)?.naive_utc(),
+    };
+    Some(time.format("%Y-%m-%dT%H:%M:%S%.f").to_string())
+}
+
+fn milliseconds(value: &Value) -> Option<i64> {
+    value.as_i64().or_else(|| {
         value
             .as_f64()
             .filter(|v| v.fract() == 0.0 && v.abs() < (1u64 << 53) as f64)
             .map(|milliseconds| milliseconds as i64)
-    })?;
-    chrono::DateTime::from_timestamp_millis(milliseconds)
-        .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true))
+    })
 }
 
 pub fn utc_timestamp(raw: &str) -> Option<String> {

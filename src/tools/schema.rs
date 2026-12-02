@@ -57,8 +57,12 @@ fn data_fields(name: &str) -> Value {
                 "overnightSpO2Pct":described(number(),
                     "Garmin's average SpO₂ during the main sleep session, in percent. Missing values are reported as component spo2. For Pulse Ox readings use garmin_wellness_detail with dataset spo2."),
                 "sleep":object(fields(&[
-                numeric_fields(&["durationSec","score","deepSec","lightSec","remSec","awakeSec","unmeasurableSec","napDurationSec"]),
+                numeric_fields(&["durationSec","score","deepSec","lightSec","remSec","awakeSec","unmeasurableSec","napDurationSec",
+                    "awakeCount","avgHeartRateBpm","avgStress","avgRespirationPerMin","lowestRespirationPerMin","highestRespirationPerMin"]),
                 json!({"start":instant(),"end":instant(),"startLocal":string(),"endLocal":string(),
+                       "subScores":described(json!({"type":"object","additionalProperties":
+                           object(json!({"qualifier":string(),"value":number()}))}),
+                           "Garmin sleep score components other than the overall score, such as restlessness, stress, awakeCount, totalDuration and stage percentages. qualifier is Garmin's rating code, such as EXCELLENT, GOOD, FAIR or POOR; value is present when Garmin scores the component."),
                        "naps":list(raw("DailyNapDTO", "Nap timing and feedback. napTimeSec is in seconds.")),
                        "sleepNeed":sleep_need(),"nextSleepNeed":sleep_need(),
                        "feedback":string(),"insight":string(),"personalizedInsight":string()})

@@ -649,6 +649,43 @@ class GarminOffline(unittest.TestCase):
                 self.assertEqual(result["data"]["restingHrBpm"],52)
                 self.assertEqual(result["data"]["overnightSpO2Pct"],96)
 
+    def test_recovery_reads_epoch_sleep_times_and_nightly_averages(self):
+        day = "2026-11-30"
+        # Shape of a real Personal API dailySleep record: epoch milliseconds for
+        # the sleep window, local times as epoch milliseconds of the wall clock.
+        sleep = {"calendarDate":day,"sleepTimeSeconds":26520,"deepSleepSeconds":4800,
+                 "sleepStartTimestampGMT":1795991400000,"sleepEndTimestampGMT":1796019000000,
+                 "sleepStartTimestampLocal":1795995000000,"sleepEndTimestampLocal":1796022600000,
+                 "autoSleepStartTimestampGMT":None,"awakeCount":2,"avgHeartRate":51.4,
+                 "avgSleepStress":14.25,"averageRespirationValue":14.0,
+                 "lowestRespirationValue":11.0,"highestRespirationValue":19.0,
+                 "sleepScores":{"overall":{"value":84,"qualifierKey":"GOOD"},
+                                "restlessness":{"qualifierKey":"EXCELLENT","optimalStart":0.0,"optimalEnd":5.0},
+                                "remPercentage":{"value":22,"qualifierKey":"GOOD","optimalStart":21.0,"optimalEnd":31.0}}}
+        responses = {"/sleep-service/sleep/dailySleep":(200,sleep),
+                     f"/hrv-service/hrv/{day}":(200,{"hrvSummary":{"lastNightAvg":40}}),
+                     "/usersummary-service/usersummary/daily":(200,{"restingHeartRate":52})}
+        with mock(responses=responses) as (url,_):
+            with stdio(url) as rpc:
+                brief = call(rpc,"garmin_recovery",date=day)["data"]["sleep"]
+                self.assertEqual(brief["awakeCount"],2)
+                self.assertEqual(brief["avgHeartRateBpm"],51.4)
+                self.assertEqual(brief["avgStress"],14.25)
+                self.assertEqual(brief["avgRespirationPerMin"],14)
+                for name in ("start","startLocal","subScores","lowestRespirationPerMin"):
+                    self.assertNotIn(name,brief)
+                full = call(rpc,"garmin_recovery",date=day,detail="full")["data"]["sleep"]
+                self.assertEqual(full["start"],"2026-11-29T22:30:00Z")
+                self.assertEqual(full["end"],"2026-11-30T06:10:00Z")
+                self.assertEqual(full["startLocal"],"2026-11-29T23:30:00")
+                self.assertEqual(full["endLocal"],"2026-11-30T07:10:00")
+                self.assertEqual((full["lowestRespirationPerMin"],full["highestRespirationPerMin"]),(11,19))
+                self.assertEqual(full["subScores"],{"restlessness":{"qualifier":"EXCELLENT"},
+                                                    "remPercentage":{"qualifier":"GOOD","value":22}})
+                record = call(rpc,"garmin_wellness_detail",date=day,dataset="sleep")["data"]["records"][0]
+                self.assertEqual(record["sleepStartTimestampGMT"],"2026-11-29T22:30:00Z")
+                self.assertEqual(record["sleepStartTimestampLocal"],"2026-11-29T23:30:00")
+
     def test_recovery_reports_nighttime_oxygen_saturation_independently_of_sleep(self):
         examples = [
             ("2026-11-25", (200, {"sleepTimeSeconds":26520,"averageSpO2Value":None}), {"spo2":"empty"}),

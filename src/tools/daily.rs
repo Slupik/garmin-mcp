@@ -1,6 +1,6 @@
 use super::{Request, Tools, activity::search_query, empty_rows, take_fields};
 use crate::result::{
-    Component, Failure, Missing, Result, finish, normalize, present, utc_timestamp,
+    Component, Failure, Missing, Result, finish, local_value, normalize, present, utc_value,
 };
 use chrono::NaiveDate;
 use serde_json::{Value, json};
@@ -253,8 +253,26 @@ fn recovery_sleep(row: Value, full: bool) -> Value {
             ("remSleepSeconds", "remSec"),
             ("awakeSleepSeconds", "awakeSec"),
             ("unmeasurableSleepSeconds", "unmeasurableSec"),
+            ("awakeCount", "awakeCount"),
+            ("avgHeartRate", "avgHeartRateBpm"),
+            ("avgSleepStress", "avgStress"),
+            ("averageRespirationValue", "avgRespirationPerMin"),
         ],
     );
+    if full {
+        sleep.as_object_mut().unwrap().extend(
+            take_fields(
+                &row,
+                &[
+                    ("lowestRespirationValue", "lowestRespirationPerMin"),
+                    ("highestRespirationValue", "highestRespirationPerMin"),
+                ],
+            )
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+    }
     retain_nonnegative(&mut sleep);
     if let Some(score) = score(&row) {
         sleep["score"] = score.clone();
@@ -264,7 +282,7 @@ fn recovery_sleep(row: Value, full: bool) -> Value {
             ("sleepStartTimestampGMT", "start"),
             ("sleepEndTimestampGMT", "end"),
         ] {
-            if let Some(timestamp) = row[src].as_str().and_then(utc_timestamp) {
+            if let Some(timestamp) = utc_value(&row[src]) {
                 sleep[dst] = json!(timestamp);
             }
         }
@@ -272,9 +290,12 @@ fn recovery_sleep(row: Value, full: bool) -> Value {
             ("sleepStartTimestampLocal", "startLocal"),
             ("sleepEndTimestampLocal", "endLocal"),
         ] {
-            if let Some(timestamp) = row[src].as_str() {
-                sleep[dst] = json!(timestamp.replace(' ', "T"));
+            if let Some(timestamp) = local_value(&row[src]) {
+                sleep[dst] = json!(timestamp);
             }
+        }
+        if let Some(scores) = sub_scores(&row["sleepScores"]) {
+            sleep["subScores"] = scores;
         }
         let extras = take_fields(
             &row,
@@ -294,6 +315,25 @@ fn recovery_sleep(row: Value, full: bool) -> Value {
             .extend(normalize(extras).as_object().unwrap().clone());
     }
     sleep
+}
+
+/// Garmin's sleep score components other than the overall score, each with
+/// its qualifier and, where Garmin gives one, its value.
+fn sub_scores(scores: &Value) -> Option<Value> {
+    let scores: serde_json::Map<String, Value> = scores
+        .as_object()?
+        .iter()
+        .filter(|(name, _)| name.as_str() != "overall")
+        .filter_map(|(name, score)| {
+            let qualifier = score["qualifierKey"].as_str()?;
+            let mut entry = json!({"qualifier": qualifier});
+            if let Some(value) = score.get("value").filter(|v| nonnegative(v).is_some()) {
+                entry["value"] = value.clone();
+            }
+            Some((name.clone(), entry))
+        })
+        .collect();
+    (!scores.is_empty()).then_some(Value::Object(scores))
 }
 
 pub fn available(value: Value) -> Component<Value> {
