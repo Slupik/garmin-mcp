@@ -432,9 +432,7 @@ fn summarize(
             apply_comparisons(&mut stats, "goalDays", compared);
         }
         "calories_burned" | "active_calories" => {
-            if metric == "active_calories" {
-                stats["total"] = json!(sum);
-            }
+            stats["total"] = json!(sum);
             stats["avgPerDay"] = json!(average);
         }
         "intensity_minutes" => {

@@ -182,8 +182,10 @@ fn metric_stats(metric: &str) -> Value {
     let parts = match metric {
         "steps" => json!({"total":measurement(),"avgPerDay":per_day(),"goalDays":goal_days()}),
         "hydration" => json!({"avgPerDay":per_day(),"goalDays":goal_days()}),
-        "calories_burned" => json!({"avgPerDay":per_day()}),
-        "active_calories" => json!({"total":measurement(),"avgPerDay":per_day()}),
+        "calories_burned" | "active_calories" => json!({
+            "total":described(number(), "Sum in kcal across days with a value."),
+            "avgPerDay":per_day()
+        }),
         "intensity_minutes" => {
             json!({
                 "total":described(number(), "Credited minutes. Each vigorous minute counts twice."),

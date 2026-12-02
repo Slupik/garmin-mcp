@@ -457,7 +457,8 @@ class GarminOffline(unittest.TestCase):
         series = output["series"]["items"]["properties"]["value"]["description"]
         measurements = [
             ("steps",("avgPerDay",),"steps"), ("hydration",("avgPerDay",),"mL"),
-            ("calories_burned",("avgPerDay",),"kcal"), ("active_calories",("total",),"kcal"),
+            ("calories_burned",("avgPerDay",),"kcal"), ("calories_burned",("total",),"kcal"),
+            ("active_calories",("total",),"kcal"),
             ("intensity_minutes",("vigorousTotal",),"minutes"),
             ("activity_count",("total",),"activities"), ("activity_duration",("total",),"seconds"),
             ("activity_distance",("total",),"metres"), ("stress",("highestDay","value"),"points"),
@@ -526,6 +527,31 @@ class GarminOffline(unittest.TestCase):
             with stdio(url) as rpc:
                 self.assertEqual(call(rpc,"garmin_trends",**args),
                                  {"code":"rate_limited","message":"Garmin rate limited this request. Wait and retry.","retryAfterSeconds":9})
+
+    def test_calorie_trends_sum_observed_days_independently(self):
+        today = datetime.now(timezone.utc).date()
+        first, second, last = [(today - timedelta(days=offset)).isoformat() for offset in (2,1,0)]
+        daily = [
+            {"calendarDate":first,"calories":{"burnedTotal":2250,"burnedActive":0}},
+            {"calendarDate":second,"calories":{"burnedTotal":None,"burnedActive":450}},
+            {"calendarDate":last,"calories":{"burnedTotal":1000,"burnedActive":-1}},
+        ]
+        with mock(responses={"/usersummary-service/v2/dailysummaries":(200,{"data":daily})}) as (url,_):
+            with stdio(url,GARMIN_TIMEZONE="UTC") as rpc:
+                result = call(rpc,"garmin_trends",startDate=first,endDate=last,
+                              metrics=["calories_burned","active_calories"],detail="full")
+        self.assertEqual(result["status"],"ok")
+        self.assertTrue(result["data"]["includesInProgressDay"])
+        self.assertEqual(result["data"]["stats"], {
+            "calories_burned":{"coverageDays":2,"total":3250,"avgPerDay":1625},
+            "active_calories":{"coverageDays":2,"total":450,"avgPerDay":225},
+        })
+        self.assertEqual(result["data"]["series"], [
+            {"metric":"active_calories","date":first,"value":0},
+            {"metric":"calories_burned","date":first,"value":2250},
+            {"metric":"active_calories","date":second,"value":450},
+            {"metric":"calories_burned","date":last,"value":1000},
+        ])
 
     def test_body_battery_trend_uses_latest_value_only_on_completed_days(self):
         today = datetime.now(timezone.utc).date()
