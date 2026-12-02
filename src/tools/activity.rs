@@ -138,10 +138,15 @@ impl Tools {
         start: usize,
         limit: usize,
         hot: bool,
+        refresh: bool,
     ) -> Component<Vec<Value>> {
         let mut page = query.to_vec();
         page.extend([("start", start.to_string()), ("limit", limit.to_string())]);
-        let result = empty_rows(self.garmin.json(SEARCH, &page, hot).await);
+        let result = empty_rows(
+            self.garmin
+                .json_with_refresh(SEARCH, &page, hot, refresh)
+                .await,
+        );
         result.map_err(|mut reason| {
             if let Missing::Error(error) = &mut reason
                 && error.code == "invalid_argument"
@@ -158,7 +163,13 @@ impl Tools {
     pub async fn activities(&self, request: &Request<'_>) -> Result<Value> {
         let query = search_query(request.dates, &request.args["filters"])?;
         let source = match self
-            .search_page(&query, request.offset, request.size + 1, request.hot())
+            .search_page(
+                &query,
+                request.offset,
+                request.size + 1,
+                request.hot(),
+                false,
+            )
             .await
         {
             Ok(source) if !source.is_empty() => source,

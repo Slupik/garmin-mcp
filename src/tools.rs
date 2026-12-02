@@ -55,11 +55,16 @@ static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         definition(
             "garmin_wellness_detail",
-            "Inspect an individual wellness dataset, individual weigh-ins, or all-day samples. Detailed all-day heart-rate samples are [RFC 3339 time, bpm]. Raw weight uses the documented Garmin units (kg for weigh-ins and grams for goals).",
+            "Inspect wellness data or get heart-rate samples for a day or between two times, including across midnight. Heart-rate samples are [RFC 3339 time, bpm]. Raw weight uses kg for weigh-ins and grams for goals.",
             fields(&[
                 range_fields(),
                 date_field(),
                 detail_field(),
+                json!({
+                    "startTime":{"type":"string","format":"date-time","description":"Inclusive heart-rate window start in RFC 3339 with an offset. Use with endTime instead of dates."},
+                    "endTime":{"type":"string","format":"date-time","description":"Inclusive heart-rate window end in RFC 3339 with an offset."},
+                    "refresh":refresh_schema()
+                }),
                 json!({"pageSize":{"type":"integer","minimum":1,"maximum":500,"description":
                     "Lists default to 10 and allow up to 50. Full Body Battery, heart-rate, SpO₂ and HRV samples default to 100 and allow up to 500."},
                     "cursor":paging_fields(10,500)["cursor"]}),
@@ -87,8 +92,8 @@ static CATALOG: LazyLock<Vec<Definition>> = LazyLock::new(|| {
         ),
         definition(
             "garmin_day",
-            "Get a quick picture of one day or check progress toward daily movement goals.",
-            json!({"date":date_schema()}),
+            "Get a quick picture of one day, including Garmin's last sync and how far wellness measurements reach. Use refresh after syncing the watch to read Garmin again.",
+            json!({"date":date_schema(),"refresh":refresh_schema()}),
             &[],
         ),
         definition(
@@ -179,7 +184,7 @@ impl Tools {
             )));
         }
         let samples = name == "garmin_wellness_detail"
-            && arguments["detail"] == "full"
+            && (arguments["detail"] == "full" || arguments.get("startTime").is_some())
             && matches!(
                 arguments["dataset"].as_str(),
                 Some("heart_rate" | "body_battery" | "spo2" | "hrv")
@@ -241,6 +246,10 @@ fn range_fields() -> Value {
 
 fn date_schema() -> Value {
     json!({"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}$","description":"Inclusive date on Garmin's local calendar (YYYY-MM-DD)."})
+}
+
+fn refresh_schema() -> Value {
+    json!({"type":"boolean","default":false,"description":"Bypass cached data and read Garmin again."})
 }
 
 fn id_fields() -> Value {

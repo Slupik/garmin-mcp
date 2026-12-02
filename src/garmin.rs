@@ -184,8 +184,20 @@ impl Garmin {
         query: &[(&str, String)],
         includes_today: bool,
     ) -> Component<Value> {
+        self.json_with_refresh(path, query, includes_today, false)
+            .await
+    }
+
+    pub async fn json_with_refresh(
+        &self,
+        path: &str,
+        query: &[(&str, String)],
+        includes_today: bool,
+        refresh: bool,
+    ) -> Component<Value> {
         let key = self.cache_key(path, query, "json");
-        if let Some(bytes) = self.cached(&key, JSON_LIMIT).await
+        if !refresh
+            && let Some(bytes) = self.cached(&key, JSON_LIMIT).await
             && let Ok(value) = serde_json::from_slice::<Value>(&bytes)
         {
             return if present(&value) {

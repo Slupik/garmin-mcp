@@ -1,7 +1,7 @@
 use super::Tools;
 use crate::result::{Failure, Missing, Result, finish};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use chrono::{Datelike, Days, NaiveDate};
+use chrono::{DateTime, Datelike, Days, NaiveDate, Utc};
 use ring::{digest, hmac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -46,12 +46,67 @@ struct Token {
     anchor_today: NaiveDate,
 }
 
+#[derive(Clone, Copy)]
+pub struct TimeWindow {
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+}
+
+impl TimeWindow {
+    fn parse(args: &Value) -> Result<Option<Self>> {
+        let (start, end) = (args["startTime"].as_str(), args["endTime"].as_str());
+        if start.is_none() && end.is_none() {
+            return Ok(None);
+        }
+        if args["dataset"] != "heart_rate"
+            || ["date", "startDate", "endDate"]
+                .iter()
+                .any(|key| args.get(key).is_some())
+        {
+            return Err(Failure::invalid(
+                "Use startTime and endTime only for heart_rate, without date arguments.",
+            ));
+        }
+        let parse = |value: Option<&str>| {
+            value
+                .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+                .map(|time| time.to_utc())
+                .ok_or_else(|| {
+                    Failure::invalid("Supply both startTime and endTime in RFC 3339 with offsets.")
+                })
+        };
+        let (start, end) = (parse(start)?, parse(end)?);
+        if end < start {
+            return Err(Failure::invalid("endTime must be on or after startTime."));
+        }
+        Ok(Some(Self { start, end }))
+    }
+
+    fn dates(self, timezone: chrono_tz::Tz) -> Result<Dates> {
+        let start = self.start.with_timezone(&timezone).date_naive();
+        let end = self.end.with_timezone(&timezone).date_naive();
+        if start.year() < 1
+            || end.year() > 9999
+            || end.signed_duration_since(start).num_days() >= 31
+        {
+            return Err(Failure::invalid(
+                "Supply a time window covering at most 31 Garmin local dates.",
+            ));
+        }
+        Ok(Dates {
+            start: Some(start),
+            end: Some(end),
+        })
+    }
+}
+
 pub struct Request<'a> {
     pub args: Value,
     pub dates: Dates,
     pub today: NaiveDate,
     pub anchor_today: NaiveDate,
     pub full: bool,
+    pub time_window: Option<TimeWindow>,
     pub offset: usize,
     pub size: usize,
     signature: String,
@@ -80,6 +135,7 @@ impl<'a> Request<'a> {
             json!([name, args]).to_string().as_bytes(),
         ));
         let today = tools.today();
+        let time_window = TimeWindow::parse(&args)?;
         let (dates, offset, anchor_today) = if let Some(cursor) = cursor {
             let token = decode(&tools.cursor_key, cursor.as_str().unwrap_or_default())?;
             if token.signature != signature || token.version != 1 {
@@ -87,9 +143,13 @@ impl<'a> Request<'a> {
             }
             (token.dates, token.offset, token.anchor_today)
         } else {
-            (resolve_dates(name, &args, today)?, 0, today)
+            let dates = match time_window {
+                Some(window) => window.dates(tools.timezone)?,
+                None => resolve_dates(name, &args, today)?,
+            };
+            (dates, 0, today)
         };
-        let full = args["detail"] == "full";
+        let full = args["detail"] == "full" || time_window.is_some();
         Ok(Self {
             args,
             dates,
@@ -98,6 +158,7 @@ impl<'a> Request<'a> {
             offset,
             size,
             full,
+            time_window,
             signature,
             key: &tools.cursor_key,
         })

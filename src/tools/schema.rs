@@ -31,6 +31,8 @@ fn data_fields(name: &str) -> Value {
         "garmin_day" => fields(&[
             json!({
                 "date":date_schema(),
+                "lastSyncAt":described(instant(), "When Garmin last synchronized the daily summary."),
+                "wellnessThrough":described(instant(), "End of the wellness coverage Garmin reports for this day. Individual measurements can end earlier."),
                 "inProgress":described(json!({"type":"boolean"}), "True for the current date in the configured server timezone. Today's measurements may be incomplete."),
                 "caloriesBurnedKcal":described(number(), "Total energy expenditure in kcal, including active and resting calories."),
                 "activeCaloriesKcal":described(number(), "Active energy expenditure in kcal."),
@@ -95,6 +97,8 @@ fn data_fields(name: &str) -> Value {
         }
         "garmin_wellness_detail" => json!({
             "dataset":{"enum":super::wellness::DATASETS},"range":range(),
+            "timeRange":object(json!({"startTime":instant(),"endTime":instant()})),
+            "coverage":object(json!({"sampleCount":integer(),"firstSampleAt":instant(),"lastSampleAt":instant()})),
             "records":list(raw("wellness dataset record",
                 "Fields depend on dataset. Calories use kcal, heart rate uses bpm, HRV uses milliseconds, SpO₂ uses percent, and hydration uses mL. Weigh-ins use kg and weight goals use grams. SpO₂ sample rows use the matching descriptor list to identify columns.")),
             "columns":{"type":"array","items":string()},

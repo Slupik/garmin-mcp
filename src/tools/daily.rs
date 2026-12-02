@@ -14,15 +14,16 @@ impl Tools {
     pub async fn day(&self, request: &Request<'_>) -> Result<Value> {
         let (date, _) = request.dates.closed();
         let hot = request.hot();
+        let refresh = request.args["refresh"] == true;
         let mut query = search_query(request.dates, &Value::Null)?;
         query.push(("requiredField", "activityId".into()));
         let hydration = format!("/usersummary-service/stats/hydration/daily/{date}/{date}");
         let wellness = format!("/wellnessactivity-service/activity/summary/range/{date}/{date}");
         let (summary, hydration, recorded, wellness) = tokio::join!(
-            self.daily_summary(date, hot),
-            self.garmin.json(&hydration, &[], hot),
-            self.search_count(&query, hot),
-            self.garmin.json(&wellness, &[], hot),
+            self.daily_summary_with_refresh(date, hot, refresh),
+            self.garmin.json_with_refresh(&hydration, &[], hot, refresh),
+            self.search_count(&query, hot, refresh),
+            self.garmin.json_with_refresh(&wellness, &[], hot, refresh),
         );
         let mut result = Daily::new(date);
         let mut hydrated = false;
@@ -57,6 +58,14 @@ impl Tools {
                     fields["intensityMinutes"] = json!(moderate + 2.0 * vigorous);
                 }
                 retain_nonnegative(&mut fields);
+                for (source, target) in [
+                    ("lastSyncTimestampGMT", "lastSyncAt"),
+                    ("wellnessEndTimeGmt", "wellnessThrough"),
+                ] {
+                    if let Some(time) = utc_value(&row[source]) {
+                        fields[target] = json!(time);
+                    }
+                }
                 hydrated = fields.get("hydrationMl").is_some();
                 available(fields)
             }),
@@ -143,8 +152,17 @@ impl Tools {
     }
 
     pub async fn daily_summary(&self, date: NaiveDate, hot: bool) -> Component<Value> {
+        self.daily_summary_with_refresh(date, hot, false).await
+    }
+
+    pub async fn daily_summary_with_refresh(
+        &self,
+        date: NaiveDate,
+        hot: bool,
+        refresh: bool,
+    ) -> Component<Value> {
         self.garmin
-            .json(SUMMARY, &[("calendarDate", date.to_string())], hot)
+            .json_with_refresh(SUMMARY, &[("calendarDate", date.to_string())], hot, refresh)
             .await
     }
 
@@ -160,9 +178,14 @@ impl Tools {
             .await
     }
 
-    pub async fn search_count(&self, query: &[(&str, String)], hot: bool) -> Component<usize> {
+    pub async fn search_count(
+        &self,
+        query: &[(&str, String)],
+        hot: bool,
+        refresh: bool,
+    ) -> Component<usize> {
         let mut count = 0;
-        self.search_all(query, hot, |row| {
+        self.search_all(query, hot, refresh, |row| {
             if !multisport_child(&row) {
                 count += 1;
             }
@@ -175,13 +198,14 @@ impl Tools {
         &self,
         query: &[(&str, String)],
         hot: bool,
+        refresh: bool,
         mut accept: impl FnMut(Value),
     ) -> Component<()> {
         const LIMIT: usize = 99;
         let mut start = 0;
         let mut last_id = None;
         loop {
-            let page = self.search_page(query, start, LIMIT, hot).await?;
+            let page = self.search_page(query, start, LIMIT, hot, refresh).await?;
             let len = page.len();
             let id = page.last().and_then(|row| row.get("activityId")).cloned();
             if len >= LIMIT && id.is_some() && last_id == id {

@@ -158,6 +158,54 @@ class GarminOffline(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
 
+    def test_day_refresh_reads_new_sync_and_measurement_times(self):
+        path = "/usersummary-service/usersummary/daily"
+        summary = {"totalSteps": 2000, "lastSyncTimestampGMT": "2026-12-02T18:00:05Z",
+                   "wellnessEndTimeGmt": "2026-12-02T17:58:00Z"}
+        with mock(responses={path: (200, summary)}) as (url, requests), stdio(url) as rpc:
+            first = call(rpc, "garmin_day", date="2026-12-02")["data"]
+            self.assertEqual(first["lastSyncAt"], "2026-12-02T18:00:05Z")
+            self.assertEqual(first["wellnessThrough"], "2026-12-02T17:58:00Z")
+            summary.update(totalSteps=3000, lastSyncTimestampGMT="2026-12-02T20:23:05.530Z",
+                           wellnessEndTimeGmt="2026-12-02T20:22:00Z")
+            self.assertEqual(call(rpc, "garmin_day", date="2026-12-02")["data"]["steps"], 2000)
+            fresh = call(rpc, "garmin_day", date="2026-12-02", refresh=True)["data"]
+            self.assertEqual(fresh["steps"], 3000)
+            self.assertEqual(fresh["lastSyncAt"], "2026-12-02T20:23:05.530Z")
+            self.assertEqual(fresh["wellnessThrough"], "2026-12-02T20:22:00Z")
+            self.assertEqual(call(rpc, "garmin_day", date="2026-12-02")["data"]["steps"], 3000)
+            self.assertEqual(requests[path], 2)
+
+    def test_heart_rate_window_after_exercise_and_across_local_midnight(self):
+        days = {
+            "2026-12-02": [["2026-12-02T19:28:00Z", 107], ["2026-12-02T19:30:00Z", 112],
+                           ["2026-12-02T19:48:00Z", 114], ["2026-12-02T19:50:00Z", 105],
+                           ["2026-12-02T22:58:00Z", 65]],
+            "2026-12-03": [["2026-12-02T23:00:00Z", 62], ["2026-12-02T23:02:00Z", 60],
+                           ["2026-12-02T23:04:00Z", 59]],
+        }
+        def heart_rate(query):
+            date = query["date"][0]
+            return 200, {"calendarDate": date, "maxHeartRate": 999, "heartRateValues": days[date]}
+
+        path = "/wellness-service/wellness/dailyHeartRate"
+        with mock(responses={path: heart_rate}) as (url, requests), stdio(url, GARMIN_TIMEZONE="Europe/Warsaw") as rpc:
+            exercise = call(rpc, "garmin_wellness_detail", dataset="heart_rate",
+                            startTime="2026-12-02T20:30:00+01:00",
+                            endTime="2026-12-02T20:50:00+01:00")["data"]
+            self.assertEqual(exercise["samples"], days["2026-12-02"][1:4])
+            self.assertNotIn("records", exercise)
+            overnight_args = dict(dataset="heart_rate", pageSize=2,
+                                  startTime="2026-12-02T23:58:00+01:00",
+                                  endTime="2026-12-03T00:02:00+01:00")
+            first = call(rpc, "garmin_wellness_detail", **overnight_args)
+            self.assertEqual(first["data"]["samples"], [days["2026-12-02"][-1], days["2026-12-03"][0]])
+            self.assertEqual(first["data"]["coverage"]["sampleCount"], 3)
+            second = call(rpc, "garmin_wellness_detail", **overnight_args, cursor=first["nextCursor"])
+            self.assertEqual(second["data"]["samples"], days["2026-12-03"][1:2])
+            self.assertNotIn("nextCursor", second)
+            self.assertEqual(requests[path], 2)
+
     def test_stateless_http_discovery_catalog_negotiation_and_tool_call(self):
         names = {"garmin_day","garmin_recovery","garmin_trends","garmin_wellness_detail","garmin_nutrition",
                  "garmin_activities","garmin_activity","garmin_strength_sets","garmin_reference"}

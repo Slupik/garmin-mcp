@@ -7,7 +7,7 @@ use super::{
 use crate::result::{
     Component, Failure, Missing, Result, finish, normalize, present, utc_timestamp,
 };
-use chrono::{DateTime, Days, NaiveDate};
+use chrono::{DateTime, Days, NaiveDate, SecondsFormat};
 use serde_json::{Value, json};
 
 pub const DATASETS: &[&str] = &[
@@ -31,6 +31,11 @@ impl Tools {
         let dataset = request.args["dataset"].as_str().unwrap();
         if request.args.get("chunks").is_some() && dataset != "body_battery" {
             return Err(Failure::invalid("chunks applies only to body_battery."));
+        }
+        if request.args["refresh"] == true && dataset != "heart_rate" {
+            return Err(Failure::invalid(
+                "refresh applies only to heart_rate in this tool.",
+            ));
         }
         let (start, end) = request.dates.closed();
         let detailed_days = matches!(dataset, "daily_summary" | "heart_rate" | "spo2")
@@ -115,9 +120,34 @@ impl Tools {
             return finish(None, missing, None);
         }
         let mut data = json!({"dataset":dataset,"range":request.dates.json()});
-        if dataset == "heart_rate" && request.full && !heart_samples.is_empty() {
+        if let Some(window) = request.time_window {
+            let time =
+                |row: &Value| DateTime::parse_from_rfc3339(row[0].as_str().unwrap()).unwrap();
+            heart_samples
+                .retain(|(_, row)| (window.start..=window.end).contains(&time(row).to_utc()));
+            heart_samples.sort_by_cached_key(|(_, row)| time(row));
+            let mut measurements = heart_samples.iter().filter(|(flagged, _)| !flagged);
+            let first = measurements.next();
+            let mut coverage = json!({"sampleCount": 0});
+            if let Some((_, first)) = first {
+                let mut count = 1;
+                let mut last = first;
+                for (_, row) in measurements {
+                    count += 1;
+                    last = row;
+                }
+                coverage = json!({"sampleCount": count, "firstSampleAt": first[0], "lastSampleAt": last[0]});
+            }
+            data["timeRange"] = json!({
+                "startTime": window.start.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+                "endTime": window.end.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+            });
+            data["coverage"] = coverage;
+        }
+        let time_window = request.time_window.is_some();
+        if dataset == "heart_rate" && request.full && (time_window || !heart_samples.is_empty()) {
             data["columns"] = json!(["time", "bpm"]);
-            if request.offset == 0 {
+            if request.offset == 0 && !time_window {
                 let info: Vec<_> = values
                     .into_iter()
                     .filter_map(|row| {
@@ -155,7 +185,7 @@ impl Tools {
                         normal.push(sample);
                     }
                 }
-                if !normal.is_empty() {
+                if time_window || !normal.is_empty() {
                     payload["samples"] = json!(normal);
                 }
                 if !flagged.is_empty() {
@@ -253,7 +283,11 @@ impl Tools {
             }
             _ => unreachable!("validated wellness dataset"),
         };
-        let mut response = self.garmin.json(&path, &query, hot).await?;
+        let refresh = request.args["refresh"] == true && request.offset == 0;
+        let mut response = self
+            .garmin
+            .json_with_refresh(&path, &query, hot, refresh)
+            .await?;
         if singleton {
             return Ok(vec![response]);
         }

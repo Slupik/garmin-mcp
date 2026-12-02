@@ -264,7 +264,7 @@ impl Tools {
             .each()
             .map(|date| (date, ActivityDay::default()))
             .collect();
-        self.search_all(&query, request.hot(), |row| {
+        self.search_all(&query, request.hot(), false, |row| {
             if multisport_child(&row) {
                 return;
             }
