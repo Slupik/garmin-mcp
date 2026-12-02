@@ -31,6 +31,10 @@ fn data_fields(name: &str) -> Value {
         "garmin_day" => fields(&[
             json!({
                 "date":date_schema(),
+                "inProgress":described(json!({"type":"boolean"}), "True for the current date in the configured server timezone. Today's measurements may be incomplete."),
+                "caloriesBurnedKcal":described(number(), "Total energy expenditure in kcal, including active and resting calories."),
+                "activeCaloriesKcal":described(number(), "Active energy expenditure in kcal."),
+                "restingCaloriesKcal":described(number(), "Garmin's basal metabolic rate energy expenditure in kcal."),
                 "intensityMinutes":described(number(), "Intensity minutes credited for this day. Each vigorous minute counts twice."),
                 "intensityMinutesGoal":described(number(), "Garmin's weekly target in credited intensity minutes.")
             }),
@@ -38,7 +42,6 @@ fn data_fields(name: &str) -> Value {
                 "steps",
                 "stepsGoal",
                 "distanceM",
-                "caloriesBurnedKcal",
                 "restingHrBpm",
                 "stressAvg",
                 "bodyBatteryLatest",
@@ -89,7 +92,7 @@ fn data_fields(name: &str) -> Value {
         "garmin_wellness_detail" => json!({
             "dataset":{"enum":super::wellness::DATASETS},"range":range(),
             "records":list(raw("wellness dataset record",
-                "Fields depend on dataset. Heart rate uses bpm, HRV uses milliseconds, SpO₂ uses percent, hydration uses mL, and weight uses kg. SpO₂ sample rows use the matching descriptor list to identify columns.")),
+                "Fields depend on dataset. Calories use kcal, heart rate uses bpm, HRV uses milliseconds, SpO₂ uses percent, and hydration uses mL. Weigh-ins use kg and weight goals use grams. SpO₂ sample rows use the matching descriptor list to identify columns.")),
             "columns":{"type":"array","items":string()},
             "samples":list(json!({"type":"array","minItems":2,"maxItems":2,"prefixItems":[instant(),integer()]})),
             "abnormalSamples":list(json!({"type":"array","minItems":2,"prefixItems":[instant(),integer()]}))

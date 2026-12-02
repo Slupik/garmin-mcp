@@ -558,10 +558,11 @@ class GarminOffline(unittest.TestCase):
         self.assertIn("for this day",properties["intensityMinutes"]["description"])
 
     def test_day_keeps_zero_metrics_and_counts_both_activity_sources(self):
-        day = "2026-11-30"
+        day = (datetime.now(timezone.utc).date() - timedelta(days=1)).isoformat()
         def daily(query):
             self.assertEqual(query["calendarDate"], [day])
             return 200, {"totalSteps":0,"dailyStepGoal":9000,"totalKilocalories":2200,
+                         "activeKilocalories":0,"bmrKilocalories":2200,
                          "bodyBatteryMostRecentValue":35,"moderateIntensityMinutes":10,
                          "vigorousIntensityMinutes":12,"intensityMinutesGoal":150}
         hydration = {"calendarDate":day,"valueInML":0,"goalInML":2000}
@@ -570,11 +571,40 @@ class GarminOffline(unittest.TestCase):
                  f"/wellnessactivity-service/activity/summary/range/{day}/{day}":(200,[{"activityName":"Meditation"}]),
                  "/activitylist-service/activities/search/activities":(200,[{"activityId":4}])}
         with mock(responses=paths) as (url, _):
-            with stdio(url) as rpc:
+            with stdio(url,GARMIN_TIMEZONE="UTC") as rpc:
                 self.assertEqual(call(rpc, "garmin_day", date=day)["data"], {
-                    "date":day,"steps":0,"stepsGoal":9000,"caloriesBurnedKcal":2200,
+                    "date":day,"inProgress":False,"steps":0,"stepsGoal":9000,"caloriesBurnedKcal":2200,
+                    "activeCaloriesKcal":0,"restingCaloriesKcal":2200,
                     "bodyBatteryEnd":35,"intensityMinutes":34,"intensityMinutesGoal":150,"recordedActivityCount":1,
                     "wellnessActivityCount":1,"hydrationMl":0,"hydrationGoalMl":2000})
+
+    def test_day_marks_today_in_the_configured_timezone_and_keeps_missing_values(self):
+        day = datetime.now(timezone(timedelta(hours=14))).date().isoformat()
+        summary_path = "/usersummary-service/usersummary/daily"
+        def daily(query):
+            self.assertEqual(query["calendarDate"], [day])
+            return 200, {"totalKilocalories":1700,"activeKilocalories":-1,
+                         "bmrKilocalories":None,"bodyBatteryMostRecentValue":35}
+        paths = {summary_path:daily,
+                 f"/usersummary-service/stats/hydration/daily/{day}/{day}":(204,None),
+                 f"/wellnessactivity-service/activity/summary/range/{day}/{day}":(204,None),
+                 "/activitylist-service/activities/search/activities":(204,None)}
+        with mock(responses=paths) as (url, _):
+            with stdio(url,GARMIN_TIMEZONE="Pacific/Kiritimati") as rpc:
+                result = call(rpc,"garmin_day")
+                self.assertEqual(result["status"],"partial")
+                self.assertEqual(result["data"], {
+                    "date":day,"inProgress":True,"caloriesBurnedKcal":1700,"bodyBatteryLatest":35})
+                self.assertEqual({item["reason"] for item in result["missing"]},{"upstream_204"})
+
+        paths[summary_path] = (204,None)
+        paths[f"/usersummary-service/stats/hydration/daily/{day}/{day}"] = (200,[{"valueInML":-1}])
+        with mock(responses=paths) as (url, _):
+            with stdio(url,GARMIN_TIMEZONE="Pacific/Kiritimati") as rpc:
+                result = call(rpc,"garmin_day")
+                self.assertEqual(result["status"],"no_data")
+                self.assertNotIn("data",result)
+                self.assertIn({"component":"hydration","reason":"empty"},result["missing"])
 
     def test_recovery_returns_sleep_with_explicit_missing_hrv(self):
         day = "2026-11-30"

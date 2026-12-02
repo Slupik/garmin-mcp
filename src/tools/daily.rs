@@ -36,6 +36,8 @@ impl Tools {
                         ("dailyStepGoal", "stepsGoal"),
                         ("totalDistanceMeters", "distanceM"),
                         ("totalKilocalories", "caloriesBurnedKcal"),
+                        ("activeKilocalories", "activeCaloriesKcal"),
+                        ("bmrKilocalories", "restingCaloriesKcal"),
                         ("restingHeartRate", "restingHrBpm"),
                         ("averageStressLevel", "stressAvg"),
                         ("intensityMinutesGoal", "intensityMinutesGoal"),
@@ -54,7 +56,7 @@ impl Tools {
                 if let Some((moderate, vigorous)) = intensity(&row) {
                     fields["intensityMinutes"] = json!(moderate + 2.0 * vigorous);
                 }
-                omit_negative(&mut fields);
+                retain_nonnegative(&mut fields);
                 hydrated = fields.get("hydrationMl").is_some();
                 available(fields)
             }),
@@ -65,13 +67,15 @@ impl Tools {
                 .find(|row| row["calendarDate"] == date.to_string())
                 .or_else(|| rows.first())
                 .ok_or(Missing::Empty)?;
-            available(take_fields(
+            let mut fields = take_fields(
                 row,
                 &[
                     ("valueInML", "hydrationMl"),
                     ("goalInML", "hydrationGoalMl"),
                 ],
-            ))
+            );
+            retain_nonnegative(&mut fields);
+            available(fields)
         });
         if !hydrated || hydration.is_ok() || matches!(hydration, Err(Missing::Upstream204)) {
             result.add("hydration", hydration);
@@ -84,7 +88,7 @@ impl Tools {
             "wellness_activities",
             empty_rows(wellness).map(|rows| json!({"wellnessActivityCount":rows.len()})),
         );
-        result.finish()
+        result.finish(Some(hot))
     }
 
     pub async fn recovery(&self, request: &Request<'_>) -> Result<Value> {
@@ -131,11 +135,11 @@ impl Tools {
                         ("bodyBatteryAtWakeTime", "bodyBatteryAtWake"),
                     ],
                 );
-                omit_negative(&mut fields);
+                retain_nonnegative(&mut fields);
                 available(fields)
             }),
         );
-        result.finish()
+        result.finish(None)
     }
 
     pub async fn daily_summary(&self, date: NaiveDate, hot: bool) -> Component<Value> {
@@ -220,11 +224,11 @@ pub fn intensity(row: &Value) -> Option<(f64, f64)> {
     ))
 }
 
-fn omit_negative(fields: &mut Value) {
+fn retain_nonnegative(fields: &mut Value) {
     fields
         .as_object_mut()
         .unwrap()
-        .retain(|_, value| !value.is_number() || nonnegative(value).is_some());
+        .retain(|_, value| nonnegative(value).is_some());
 }
 
 pub fn score(row: &Value) -> Option<&Value> {
@@ -251,7 +255,7 @@ fn recovery_sleep(row: Value, full: bool) -> Value {
             ("unmeasurableSleepSeconds", "unmeasurableSec"),
         ],
     );
-    omit_negative(&mut sleep);
+    retain_nonnegative(&mut sleep);
     if let Some(score) = score(&row) {
         sleep["score"] = score.clone();
     }
@@ -321,9 +325,12 @@ impl<'a> Daily<'a> {
             Err(missing) => self.missing.push((component, missing)),
         }
     }
-    fn finish(mut self) -> Result<Value> {
+    fn finish(mut self, in_progress: Option<bool>) -> Result<Value> {
         let payload = if present(&self.data) {
             self.data["date"] = json!(self.date.to_string());
+            if let Some(in_progress) = in_progress {
+                self.data["inProgress"] = json!(in_progress);
+            }
             Some(self.data)
         } else {
             None
