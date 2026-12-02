@@ -47,7 +47,7 @@ Results stay compact to save model context. Missing data is reported as missing,
 - Garmin responses and FIT files are cached on disk (private directory, size-limited, shorter TTL for today's data), so repeated questions do not hit Garmin again.
 - Two transports: **stdio** for local clients, and **stateless Streamable HTTP** at `/mcp` for remote clients. HTTP mode binds to loopback only and has **no authentication of its own**. Remote use needs a proxy in front; see [DEPLOY.md](DEPLOY.md).
 - Supported MCP protocol versions: `2026-07-28` (`server/discover`), `2025-11-25` and `2025-06-18` (`initialize`).
-- The [OpenAPI snapshot](api/openapi.json) records the 28 documented GET operations the tools are built on.
+- The tools are built on 28 GET operations documented in Garmin's [Personal API Swagger docs](https://developer.garmin.com/gc-developer-program/personal/swagger-docs/).
 
 Your health data goes from Garmin to this server and from there to your AI client. Whether the client provider stores it depends on that client's settings.
 
@@ -127,11 +127,13 @@ python3 -m unittest discover -s scripts
 python3 tests/offline.py
 ```
 
-Regenerate the OpenAPI snapshot with Python 3 when Garmin updates the published Swagger UI:
+To read the API specification offline, extract it from Garmin's published Swagger UI with Python 3. The script writes `api/openapi.json`, which git ignores:
 
 ```sh
 python3 scripts/extract_swagger.py
 ```
+
+The repository does not include that file. Garmin's [Terms of Use](https://www.garmin.com/en-US/legal/terms-of-use/) do not allow the content of its websites, including the API documentation, to be copied or published elsewhere without Garmin's written permission. Each user can still download it for personal use.
 
 The Linux memory benchmark runs three simultaneous calls against ZIP and FIT sizes close to the configured limits, under a 128 MiB container limit without network access. It needs a built release binary in `dist/` (see [DEPLOY.md](DEPLOY.md)) and the Linux/amd64 Python image available locally. It reports the server process peak RSS and the container memory peak.
 
