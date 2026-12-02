@@ -6,10 +6,10 @@ You need this only for web or mobile clients, such as Claude or ChatGPT custom c
 
 The server has **no authentication of its own**. Anyone who can reach `/mcp` can read your health data. The server therefore:
 
-- binds only to a loopback address (`--http 127.0.0.1:PORT`) and refuses anything else;
+- listens only on a loopback address given with `--http 127.0.0.1:PORT` and refuses any other address;
 - rejects requests whose `Host` header is neither loopback nor a name given with `--allowed-host`.
 
-Everything public must go through a proxy that authenticates the user. Hosted MCP clients sign in with OAuth, so the proxy has to offer an OAuth flow these clients can discover. Basic auth, a secret URL or an IP allowlist is not enough on its own.
+Everything public must go through a proxy on the same machine that authenticates the user and forwards requests to `127.0.0.1:PORT`. Hosted MCP clients sign in with OAuth, so the proxy has to offer an OAuth flow these clients can discover. Basic auth, a secret URL or an IP allowlist is not enough on its own.
 
 ## 1. Build a Linux binary
 
@@ -48,7 +48,14 @@ install -d -o root -g root -m 0700 /etc/garmin-mcp
   printf 'GARMIN_PERSONAL_API_KEY=%s\n' "$key" > /etc/garmin-mcp/garmin.env )
 ```
 
-`/etc/garmin-mcp/garmin.env` stays readable by root only. systemd passes a copy to the service with `LoadCredential`. Create `/etc/systemd/system/garmin-mcp.service`, replacing `mcp-garmin.example.com` and the timezone:
+`/etc/garmin-mcp/garmin.env` stays readable by root only. systemd passes a copy to the service with `LoadCredential`. Create `/etc/systemd/system/garmin-mcp.service`.
+
+This guide uses two example values. Replace them with your own everywhere they appear below:
+
+- `18201` is the port. Any free port works; it is the `PORT` in `--http 127.0.0.1:PORT`, and the local check and the proxy must use the same one.
+- `mcp-garmin.example.com` is the public hostname clients connect to.
+
+Also set your own timezone:
 
 ```ini
 [Unit]
@@ -118,12 +125,12 @@ Pick one approach. In each case, pass the public hostname with `--allowed-host` 
 This is the author's setup, and it suits servers without a public IPv4 address or with only a few forwarded ports.
 
 1. In Cloudflare Zero Trust, create a self-hosted Access application for `mcp-garmin.example.com` with a policy that allows only you, and enable **Managed OAuth** for it so MCP clients can sign in.
-2. Run `cloudflared` on the server with an ingress rule that points the hostname at `http://127.0.0.1:18201`. Add `originRequest.access` with `required: true` and the application's AUD tag, so `cloudflared` also rejects requests without a valid Access token.
+2. Run `cloudflared` on the server with an ingress rule that points the hostname at the server's `--http` address, `http://127.0.0.1:18201` in this guide. Add `originRequest.access` with `required: true` and the application's AUD tag, so `cloudflared` also rejects requests without a valid Access token.
 3. Check from outside: `curl -si https://mcp-garmin.example.com/mcp` should return `401` with a `www-authenticate` header that points to OAuth metadata.
 
 ### Your own reverse proxy
 
-On a server with a public IP, put Caddy, nginx or Traefik in front for TLS, and an OAuth-capable authentication layer that supports the MCP authorization flow (OAuth 2.1 with discovery and dynamic client registration). Check your MCP client's documentation for what it supports. Forward only `/mcp` to `127.0.0.1:18201`.
+On a server with a public IP, put Caddy, nginx or Traefik in front for TLS, and an OAuth-capable authentication layer that supports the MCP authorization flow (OAuth 2.1 with discovery and dynamic client registration). Check your MCP client's documentation for what it supports. Forward only `/mcp` to the server's `--http` address, `127.0.0.1:18201` in this guide.
 
 ### Private network only
 
@@ -138,20 +145,12 @@ Add a custom connector with the URL `https://mcp-garmin.example.com/mcp`. In Cla
 - New version: build again, `install` the binary over `/usr/local/bin/garmin-mcp`, then `systemctl restart garmin-mcp`.
 - Expired or revoked key: the tools return `key_invalid`. Create a new key in [Garmin Connect](https://connect.garmin.com/app/settings/personalApiToken), write it to `/etc/garmin-mcp/garmin.env` as in step 2, and restart the service.
 
-## Notes for specific hosts
-
-### Mikrus
-
-[Mikrus](https://mikr.us) is a small Polish VPS (unprivileged LXC container, Ubuntu). The author runs garmin-mcp there with the unit above, including the stricter hardening options, and publishes it through Cloudflare Tunnel:
-
-- The shared IPv4 forwards only a few high ports and standard ports work only over IPv6, so an outbound tunnel is simpler than a public reverse proxy.
-- The small plans have little RAM, so build the binary on your own computer and copy it with `scp -P <your SSH port> dist/garmin-mcp user@<server>.mikrus.xyz:`.
-- The root filesystem supports extended attributes, so the default cache directory works.
+## Other notes
 
 ### Docker and platforms that run containers
 
 There is no official image. If you build one, keep the server on loopback inside the same network namespace as the authenticating proxy, mount the cache on a volume with extended attributes, and pass the key as a secret rather than a build argument.
 
-### The author's `deploy.sh`
+### A local deploy script
 
-`deploy.sh` in this repository is the author's wrapper around a script in a private infrastructure repository. You do not need it.
+To automate updates, copy `deploy.example.sh` to `deploy.sh` and fill in your own steps. Git ignores `deploy.sh`, so your hostnames and paths stay out of the repository.
