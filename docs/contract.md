@@ -1,6 +1,6 @@
 # Garmin MCP contract
 
-Proposed for approval. Repository `Slupik/garmin-mcp`. MCP server name `garmin-mcp`.
+The tools, arguments and results that the `garmin-mcp` server provides. Changes to tool behaviour update this document and the offline tests.
 
 ## Tools
 
@@ -69,7 +69,7 @@ The `filters` object accepts the Garmin query names below. `startDate` and `endD
 
 ## Responses and limits
 
-- Dates use inclusive `YYYY-MM-DD` on Garmin's local calendar. To resolve omitted dates, use the configured server timezone (initial deployment `Europe/Warsaw`). Single-day tools default to today. Trends default to the last 30 completed days and accept up to 366 days. On trends, a start alone ends yesterday, and an end alone selects the 30 days ending on that date. Wellness and nutrition ranges require both bounds and accept up to 31 days per call. Activity search defaults to the latest page across history and accepts open date bounds.
+- Dates use inclusive `YYYY-MM-DD` on Garmin's local calendar. To resolve omitted dates, use the server timezone set by `GARMIN_TIMEZONE` (default `Europe/Warsaw`). Single-day tools default to today. Trends default to the last 30 completed days and accept up to 366 days. On trends, a start alone ends yesterday, and an end alone selects the 30 days ending on that date. Wellness and nutrition ranges require both bounds and accept up to 31 days per call. Activity search defaults to the latest page across history and accepts open date bounds.
 - Every successful tool result has `status: "ok" | "partial" | "no_data"` and optional `data`, `missing`, and `nextCursor`. An all-empty result is `no_data` and omits `data`. Garmin HTTP 204 always appears as `reason: "upstream_204"` for the affected component. An empty successful upstream response uses `empty`. When several components are requested and some are available, return `partial` with a `missing` entry for each unavailable component. Failed components use `reason: "error"` and include `code` and an actionable `message`. If nothing is available and any component failed, return a call failure. Missing values are omitted. Measured zero is retained.
 - IDs, including `activityId` and full-detail Garmin integer IDs, are decimal strings when numeric in Garmin. Timestamps are RFC 3339 when the source provides a UTC instant or offset. Garmin local-only timestamps use `startLocal` or another `Local`-suffixed field without inventing an offset. Normalized units appear in field names or the dataset schema. Normalized activity measurements and trend results use up to three decimal places. Trend calculations use the original precision. Raw fields keep Garmin units as documented in the tool schema.
 - `detail` accepts `summary` (default) or `full` on tools that declare it. Paginated tools take `pageSize` and `cursor`, with default/max of 10/50 on lists and 100/500 on samples. `nextCursor` is opaque, tied to the same query, and omitted on the last page. Summary statistics and totals cover the full requested selection and appear on the first page. Cursors carry the resolved dates so paging across midnight keeps the same window. Pages reflect Garmin data at retrieval time.
